@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/admin/Modal";
-import { Aviso, Campo, boton, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
+import { Aviso, Campo, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { rpcAdmin } from "@/lib/admin/actions";
 import type { PackGinebraPedido } from "@/lib/admin/types";
 import { formatearFechaCorta, hoyEnMadrid } from "@/lib/format";
@@ -29,6 +29,9 @@ function ordenPedidos(a: PackGinebraPedido, b: PackGinebraPedido, hoy: string): 
   return (a.recogida ?? "9999").localeCompare(b.recogida ?? "9999");
 }
 
+/** Cuántos tocan hoy o ya tocaba, sin recoger: eso siempre se ve entero. Al menos 3 filas visibles. */
+const MINIMO_VISIBLE = 3;
+
 /**
  * Pedidos del pack de Navidad (ginebra Le Tribute + 6 tónicas, edición limitada): los que
  * llegan por teléfono o WhatsApp (el aviso emergente de la web no vende online) se apuntan aquí a
@@ -38,6 +41,7 @@ export function PackGinebraPedidos() {
   const [datos, setDatos] = useState<Datos | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [abierto, setAbierto] = useState<PackGinebraPedido | "nuevo" | null>(null);
+  const [verTodos, setVerTodos] = useState(false);
 
   const cargar = async () => {
     const r = await rpcAdmin<Datos>("laofi_admin_pack_ginebra_pedidos");
@@ -92,40 +96,60 @@ export function PackGinebraPedidos() {
       {error ? <Aviso>{error}</Aviso> : null}
 
       {datos && datos.pedidos.length ? (
-        <ul className="grid gap-2">
-          {[...datos.pedidos]
-            .sort((a, b) => ordenPedidos(a, b, hoy))
-            .map((p) => {
-              const esHoy = p.estado === "RESERVADO" && p.recogida === hoy;
-              const atrasado = p.estado === "RESERVADO" && !!p.recogida && p.recogida < hoy;
-              return (
-                <li key={p.id} className="flex items-center gap-2.5 rounded-xl bg-arena/60 px-3 py-2.5 dark:bg-noche-3">
-                  <button type="button" onClick={() => setAbierto(p)} className="min-w-0 flex-1 text-left">
-                    <span className="flex items-baseline gap-2">
-                      <span className="truncate font-semibold">{p.nombre}</span>
-                      <span className="shrink-0 text-sm font-semibold tabular-nums text-carbon-muted dark:text-crema/65">
-                        {p.cantidad} {p.cantidad === 1 ? "pack" : "packs"}
-                      </span>
-                    </span>
-                    <span className="flex min-w-0 items-center gap-1 text-xs text-carbon-muted dark:text-crema/60">
-                      <span className={`shrink-0 font-semibold ${ESTADOS[p.estado].clase}`}>{ESTADOS[p.estado].label}</span>
-                      {/* El teléfono no cabe aquí con la fecha: se ve al tocar el pedido, como en el resto de Reservas. */}
-                      {p.recogida ? (
-                        <span className={`min-w-0 truncate font-semibold ${esHoy || atrasado ? "text-terracota" : ""}`}>
-                          · {esHoy ? "recoge hoy" : atrasado ? `recogía el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}` : `recoge el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}`}
+        (() => {
+          const ordenados = [...datos.pedidos].sort((a, b) => ordenPedidos(a, b, hoy));
+          const urgentes = ordenados.filter((p) => p.estado === "RESERVADO" && !!p.recogida && p.recogida <= hoy).length;
+          const numVisible = verTodos ? ordenados.length : Math.min(ordenados.length, Math.max(urgentes, MINIMO_VISIBLE));
+          const visibles = ordenados.slice(0, numVisible);
+          const ocultos = ordenados.length - visibles.length;
+          return (
+            <>
+              <ul className="grid gap-2">
+                {visibles.map((p) => {
+                  const esHoy = p.estado === "RESERVADO" && p.recogida === hoy;
+                  const atrasado = p.estado === "RESERVADO" && !!p.recogida && p.recogida < hoy;
+                  return (
+                    <li key={p.id} className="flex items-center gap-2.5 rounded-xl bg-arena/60 px-3 py-2.5 dark:bg-noche-3">
+                      <button type="button" onClick={() => setAbierto(p)} className="min-w-0 flex-1 text-left">
+                        <span className="flex items-baseline gap-2">
+                          <span className="truncate font-semibold">{p.nombre}</span>
+                          <span className="shrink-0 text-sm font-semibold tabular-nums text-carbon-muted dark:text-crema/65">
+                            {p.cantidad} {p.cantidad === 1 ? "pack" : "packs"}
+                          </span>
                         </span>
+                        <span className="flex min-w-0 items-center gap-1 text-xs text-carbon-muted dark:text-crema/60">
+                          <span className={`shrink-0 font-semibold ${ESTADOS[p.estado].clase}`}>{ESTADOS[p.estado].label}</span>
+                          {/* El teléfono no cabe aquí con la fecha: se ve al tocar el pedido, como en el resto de Reservas. */}
+                          {p.recogida ? (
+                            <span className={`min-w-0 truncate font-semibold ${esHoy || atrasado ? "text-terracota" : ""}`}>
+                              · {esHoy ? "recoge hoy" : atrasado ? `recogía el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}` : `recoge el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}`}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                      {p.estado === "RESERVADO" ? (
+                        <button
+                          type="button"
+                          onClick={() => void cambiarEstado(p, "RECOGIDO")}
+                          title="Marcar como recogido"
+                          aria-label={`Marcar como recogido: ${p.nombre}`}
+                          className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-oliva text-crema"
+                        >
+                          <Icon name="check" className="h-4 w-4" />
+                        </button>
                       ) : null}
-                    </span>
-                  </button>
-                  {p.estado === "RESERVADO" ? (
-                    <button type="button" onClick={() => void cambiarEstado(p, "RECOGIDO")} className={`${boton} h-9 shrink-0 bg-oliva px-3 text-crema`}>
-                      Recogido
-                    </button>
-                  ) : null}
-                </li>
-              );
-            })}
-        </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+              {ocultos > 0 || verTodos ? (
+                <button type="button" onClick={() => setVerTodos((v) => !v)} className="text-center text-sm font-semibold text-carbon-muted underline underline-offset-4 dark:text-crema/65">
+                  {verTodos ? "Ver menos" : `Ver todos (${ordenados.length})`}
+                </button>
+              ) : null}
+            </>
+          );
+        })()
       ) : (
         <p className="text-sm text-carbon-muted dark:text-crema/60">Todavía no hay nadie apuntado.</p>
       )}
