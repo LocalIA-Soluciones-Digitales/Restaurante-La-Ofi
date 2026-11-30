@@ -109,9 +109,9 @@ export function PackGinebraPedidos() {
                     </span>
                     <span className="flex min-w-0 items-center gap-1 text-xs text-carbon-muted dark:text-crema/60">
                       <span className={`shrink-0 font-semibold ${ESTADOS[p.estado].clase}`}>{ESTADOS[p.estado].label}</span>
-                      <span className="min-w-0 flex-1 truncate">· {p.telefono}</span>
+                      {/* El teléfono no cabe aquí con la fecha: se ve al tocar el pedido, como en el resto de Reservas. */}
                       {p.recogida ? (
-                        <span className={`shrink-0 font-semibold ${esHoy || atrasado ? "text-terracota" : ""}`}>
+                        <span className={`min-w-0 truncate font-semibold ${esHoy || atrasado ? "text-terracota" : ""}`}>
                           · {esHoy ? "recoge hoy" : atrasado ? `recogía el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}` : `recoge el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}`}
                         </span>
                       ) : null}
@@ -215,7 +215,7 @@ function FormularioPedido({
         <Campo label="Email (opcional)">
           <input value={email ?? ""} onChange={(e) => setEmail(e.target.value)} type="email" className={input} />
         </Campo>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 items-start gap-3">
           <Campo label="Cuántos packs" ayuda={`Quedan ${quedan} libres`}>
             <input
               type="number"
