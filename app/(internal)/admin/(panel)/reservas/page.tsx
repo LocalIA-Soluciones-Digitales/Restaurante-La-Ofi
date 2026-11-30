@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { PackGinebraPedidos } from "@/components/admin/PackGinebraPedidos";
 import { ReservasBoard, type EventoLite } from "@/components/admin/ReservasBoard";
 import { Aviso, Cabecera } from "@/components/admin/ui";
 import { listar, salon } from "@/lib/admin/actions";
@@ -15,6 +16,9 @@ export default async function ReservasAdmin() {
   return (
     <>
       <Cabecera titulo="Reservas" texto="Las que llegan desde la web entran como pendientes: confírmalas o llama al cliente." />
+      <div className="mb-4">
+        <PackGinebraPedidos />
+      </div>
       <ReservasBoard
         mesas={s.data.mesas}
         zonas={s.data.zonas}

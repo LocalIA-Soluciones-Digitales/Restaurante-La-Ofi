@@ -27,6 +27,14 @@ export const CAVA_DE_REGALO: { masDeCentimos: number } | null = { masDeCentimos:
 /** Si un encargo con este total lleva el cava de regalo. */
 export const conCavaDeRegalo = (totalCentimos: number) => CAVA_DE_REGALO !== null && totalCentimos > CAVA_DE_REGALO.masDeCentimos;
 
+/**
+ * Pack de Navidad (PromoGinebraAviso, emergente al entrar en la web): ginebra Le Tribute
+ * con 6 tónicas, 20 unidades. Sin venta online: se reserva por teléfono o WhatsApp y se
+ * paga al recogerlo; el stock lo lleva el local a mano (ver /admin/reservas). A false en
+ * cuanto se agoten.
+ */
+export const PACK_GINEBRA = true;
+
 /** Lo que llega después, con el mismo texto en /reservar, /pedir y los vídeos. */
 export const LLEGA_PRONTO: { icono: "calendar" | "briefcase" | "bag" | "card"; titulo: string; texto: string }[] = [
   { icono: "calendar", titulo: "Reservar mesa", texto: "En el comedor, con el menú del día o de carta." },

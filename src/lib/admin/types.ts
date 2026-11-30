@@ -165,3 +165,19 @@ export interface EncargoVinoAdmin {
   created_at: string;
   updated_at: string;
 }
+
+/** Pedido del pack de Navidad (ginebra Le Tribute + 6 tónicas): desde la web o apuntado a mano en Reservas. */
+export interface PackGinebraPedido {
+  id: string;
+  numero: number;
+  nombre: string;
+  telefono: string;
+  email: string | null;
+  cantidad: number;
+  /** Cuándo pasa a recogerlo (lo elige el cliente desde la web; null en los apuntados a mano sin día). */
+  recogida: string | null;
+  estado: "RESERVADO" | "RECOGIDO" | "CANCELADO";
+  notas: string | null;
+  created_at: string;
+  updated_at: string;
+}
