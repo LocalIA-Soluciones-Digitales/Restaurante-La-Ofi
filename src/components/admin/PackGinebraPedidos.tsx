@@ -5,16 +5,29 @@ import { Modal } from "@/components/admin/Modal";
 import { Aviso, Campo, boton, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { rpcAdmin } from "@/lib/admin/actions";
 import type { PackGinebraPedido } from "@/lib/admin/types";
-import { formatearFechaCorta } from "@/lib/format";
+import { formatearFechaCorta, hoyEnMadrid } from "@/lib/format";
 import { Icon } from "@/components/ui/Icon";
 
 type Datos = { stock: number; pedidos: PackGinebraPedido[] };
 
+/** Solo el texto del estado (sin insignia aparte): en el móvil, con el teléfono y la cantidad, no cabía. */
 const ESTADOS: Record<PackGinebraPedido["estado"], { label: string; clase: string }> = {
-  RESERVADO: { label: "Reservado", clase: "bg-marino/10 text-marino dark:bg-neon/15 dark:text-neon" },
-  RECOGIDO: { label: "Recogido", clase: "bg-oliva-soft text-oliva dark:bg-oliva/25 dark:text-oliva-soft" },
-  CANCELADO: { label: "Cancelado", clase: "bg-carbon/10 text-carbon-muted line-through dark:bg-crema/10 dark:text-crema/50" },
+  RESERVADO: { label: "Reservado", clase: "text-marino dark:text-neon" },
+  RECOGIDO: { label: "Recogido", clase: "text-oliva dark:text-oliva-soft" },
+  CANCELADO: { label: "Cancelado", clase: "text-carbon-muted line-through dark:text-crema/50" },
 };
+
+/** Los que faltan por recoger y les toca hoy o ya tocaba, primero; luego el resto por fecha; al final, recogidos y cancelados. */
+function ordenPedidos(a: PackGinebraPedido, b: PackGinebraPedido, hoy: string): number {
+  const prioridad = (p: PackGinebraPedido) => {
+    if (p.estado === "RESERVADO") return p.recogida && p.recogida <= hoy ? 0 : 1;
+    return p.estado === "RECOGIDO" ? 2 : 3;
+  };
+  const pa = prioridad(a);
+  const pb = prioridad(b);
+  if (pa !== pb) return pa - pb;
+  return (a.recogida ?? "9999").localeCompare(b.recogida ?? "9999");
+}
 
 /**
  * Pedidos del pack de Navidad (ginebra Le Tribute + 6 tónicas, edición limitada): los que
@@ -42,6 +55,7 @@ export function PackGinebraPedidos() {
 
   const reservados = datos ? datos.pedidos.filter((p) => p.estado !== "CANCELADO").reduce((a, p) => a + p.cantidad, 0) : 0;
   const quedan = datos ? datos.stock - reservados : 0;
+  const hoy = hoyEnMadrid();
 
   const cambiarEstado = async (p: PackGinebraPedido, estado: PackGinebraPedido["estado"]) => {
     const r = await rpcAdmin<PackGinebraPedido>("laofi_admin_pack_ginebra_estado", { p_id: p.id, p_estado: estado });
@@ -79,28 +93,38 @@ export function PackGinebraPedidos() {
 
       {datos && datos.pedidos.length ? (
         <ul className="grid gap-2">
-          {datos.pedidos.map((p) => (
-            <li key={p.id} className="flex items-center gap-3 rounded-xl bg-arena/60 px-3 py-2.5 dark:bg-noche-3">
-              <button type="button" onClick={() => setAbierto(p)} className="min-w-0 flex-1 text-left">
-                <span className="flex items-baseline gap-2">
-                  <span className="truncate font-semibold">{p.nombre}</span>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums text-carbon-muted dark:text-crema/65">
-                    {p.cantidad} {p.cantidad === 1 ? "pack" : "packs"}
-                  </span>
-                </span>
-                <span className="block truncate text-xs text-carbon-muted dark:text-crema/60">
-                  {p.telefono}
-                  {p.recogida ? ` · recoge el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}` : ""}
-                </span>
-              </button>
-              <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${ESTADOS[p.estado].clase}`}>{ESTADOS[p.estado].label}</span>
-              {p.estado === "RESERVADO" ? (
-                <button type="button" onClick={() => void cambiarEstado(p, "RECOGIDO")} className={`${boton} h-9 shrink-0 bg-oliva px-3 text-crema`}>
-                  Recogido
-                </button>
-              ) : null}
-            </li>
-          ))}
+          {[...datos.pedidos]
+            .sort((a, b) => ordenPedidos(a, b, hoy))
+            .map((p) => {
+              const esHoy = p.estado === "RESERVADO" && p.recogida === hoy;
+              const atrasado = p.estado === "RESERVADO" && !!p.recogida && p.recogida < hoy;
+              return (
+                <li key={p.id} className="flex items-center gap-2.5 rounded-xl bg-arena/60 px-3 py-2.5 dark:bg-noche-3">
+                  <button type="button" onClick={() => setAbierto(p)} className="min-w-0 flex-1 text-left">
+                    <span className="flex items-baseline gap-2">
+                      <span className="truncate font-semibold">{p.nombre}</span>
+                      <span className="shrink-0 text-sm font-semibold tabular-nums text-carbon-muted dark:text-crema/65">
+                        {p.cantidad} {p.cantidad === 1 ? "pack" : "packs"}
+                      </span>
+                    </span>
+                    <span className="flex min-w-0 items-center gap-1 text-xs text-carbon-muted dark:text-crema/60">
+                      <span className={`shrink-0 font-semibold ${ESTADOS[p.estado].clase}`}>{ESTADOS[p.estado].label}</span>
+                      <span className="min-w-0 flex-1 truncate">· {p.telefono}</span>
+                      {p.recogida ? (
+                        <span className={`shrink-0 font-semibold ${esHoy || atrasado ? "text-terracota" : ""}`}>
+                          · {esHoy ? "recoge hoy" : atrasado ? `recogía el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}` : `recoge el ${formatearFechaCorta(p.recogida).dia} ${formatearFechaCorta(p.recogida).mes}`}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                  {p.estado === "RESERVADO" ? (
+                    <button type="button" onClick={() => void cambiarEstado(p, "RECOGIDO")} className={`${boton} h-9 shrink-0 bg-oliva px-3 text-crema`}>
+                      Recogido
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
         </ul>
       ) : (
         <p className="text-sm text-carbon-muted dark:text-crema/60">Todavía no hay nadie apuntado.</p>
