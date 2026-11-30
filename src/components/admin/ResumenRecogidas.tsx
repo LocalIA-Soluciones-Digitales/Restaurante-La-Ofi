@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Aviso, card } from "@/components/admin/ui";
 import { Icon, type IconName } from "@/components/ui/Icon";
-import { colaCocina, encargosVino, historialEncargosVino, historialPedidos, pedidosProximos } from "@/lib/admin/actions";
-import type { EncargoVinoAdmin, PedidoKds } from "@/lib/admin/types";
+import { colaCocina, encargosVino, historialEncargosVino, historialPedidos, pedidosProximos, rpcAdmin } from "@/lib/admin/actions";
+import type { EncargoVinoAdmin, PackGinebraPedido, PedidoKds } from "@/lib/admin/types";
 import { formatCentimos } from "@/lib/format";
 import { escucharLaofi } from "@/lib/supabase/browser";
 
@@ -117,18 +117,20 @@ export function ResumenRecogidas() {
   const lunes = lunesDe(fecha);
   const domingo = sumarDias(lunes, 6);
   const [todas, setTodas] = useState<Recogida[] | null>(null);
+  const [ginebra, setGinebra] = useState<PackGinebraPedido[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const cargar = useCallback(async () => {
     const h = diaDe(new Date());
     setHoy(h);
-    const [cola, cerrados, proximos, vino, histP, histV] = await Promise.all([
+    const [cola, cerrados, proximos, vino, histP, histV, pack] = await Promise.all([
       colaCocina<PedidoKds>(),
       colaCocina<PedidoKds>(true),
       pedidosProximos<PedidoKds>(),
       encargosVino<EncargoVinoAdmin>(true),
       historialPedidos<PedidoKds>(lunes, domingo),
       historialEncargosVino<EncargoVinoAdmin>(lunes, domingo),
+      rpcAdmin<{ stock: number; pedidos: PackGinebraPedido[] }>("laofi_admin_pack_ginebra_pedidos"),
     ]);
     if (!cola.ok) return setError(cola.error);
     if (!vino.ok) return setError(vino.error);
@@ -145,17 +147,23 @@ export function ResumenRecogidas() {
     for (const p of [...cola.data, ...(cerrados.ok ? cerrados.data : []), ...(proximos.ok ? proximos.data : []), ...(histP.ok ? histP.data : [])]) meter(dePedido(p, h));
     for (const e of [...vino.data, ...(histV.ok ? histV.data : [])]) meter(deEncargo(e, h));
     setTodas(lista);
+    if (pack.ok) setGinebra(pack.data.pedidos);
   }, [lunes, domingo]);
 
   useEffect(() => {
     void cargar();
-    const baja = escucharLaofi(["pedidos", "pedido_items", "encargos_vino"], () => void cargar());
+    const baja = escucharLaofi(["pedidos", "pedido_items", "encargos_vino", "pack_ginebra_pedidos"], () => void cargar());
     const t = window.setInterval(() => document.visibilityState === "visible" && void cargar(), 30_000);
     return () => {
       baja();
       window.clearInterval(t);
     };
   }, [cargar]);
+
+  // Packs de Navidad que tocaba recoger hoy o antes y siguen reservados: aviso aparte (no
+  // encaja en el «Recogida» de arriba, pensado para los pasos de cocina de pedidos y vino).
+  const ginebraHoy = (ginebra ?? []).filter((p) => p.estado === "RESERVADO" && p.recogida !== null && p.recogida <= hoy);
+  const ginebraHoyUnidades = ginebraHoy.reduce((a, p) => a + p.cantidad, 0);
 
   const porDia = useMemo(() => {
     const m = new Map<string, Recogida[]>();
@@ -195,6 +203,16 @@ export function ResumenRecogidas() {
             ) : null}
           </span>
         </div>
+      ) : null}
+
+      {ginebraHoy.length ? (
+        <Link href="/admin/reservas" className="flex items-center gap-3 rounded-2xl bg-brasa px-4 py-3 text-sm text-crema hover:bg-brasa-700">
+          <Icon name="gift" className="h-4 w-4 shrink-0" />
+          <span className="font-semibold">
+            {plural(ginebraHoyUnidades, "pack de ginebra", "packs de ginebra")} para recoger {ginebraHoy.some((p) => p.recogida === hoy) ? "hoy" : "(atrasados)"}
+          </span>
+          <Icon name="arrow" className="ml-auto h-4 w-4 shrink-0" />
+        </Link>
       ) : null}
 
       {/* La semana de lunes a domingo, con lo que se recoge cada día. */}
