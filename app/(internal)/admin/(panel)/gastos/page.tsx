@@ -23,7 +23,8 @@ const TIPOS: TipoPeriodo[] = ["dia", "semana", "mes"];
 export default async function GastosPage({ searchParams }: { searchParams: Promise<{ p?: string; f?: string; mes?: string; abrir?: string }> }) {
   const q = await searchParams;
   const hoy = hoyMadrid();
-  const tipo: TipoPeriodo = TIPOS.includes(q.p as TipoPeriodo) ? (q.p as TipoPeriodo) : "mes";
+  // Al entrar, el día de hoy; Semana y Mes, con las pestañas. (?mes=… de enlaces antiguos abre ese mes.)
+  const tipo: TipoPeriodo = TIPOS.includes(q.p as TipoPeriodo) ? (q.p as TipoPeriodo) : q.mes ? "mes" : "dia";
   // ?mes=AAAA-MM: enlaces antiguos de /admin/gastos.
   const fecha = fechaValida(q.f) ? q.f : q.mes && /^\d{4}-(0[1-9]|1[0-2])$/.test(q.mes) ? `${q.mes}-01` : hoy;
   const p = periodo(tipo, fecha);
