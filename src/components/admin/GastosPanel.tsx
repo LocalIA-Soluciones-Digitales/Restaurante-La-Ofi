@@ -48,9 +48,9 @@ export const CATEGORIAS: Record<CategoriaGasto, string> = {
   impuestos: "Impuestos y tasas",
   otros: "Otros",
 };
-const TIPOS: Record<TipoGasto, string> = { albaran: "Albarán", factura: "Factura", ticket: "Ticket", otro: "Otro" };
-const PAGOS = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia", domiciliacion: "Domiciliación" } as const;
-const ESTADOS: Record<EstadoLectura, string> = {
+export const TIPOS: Record<TipoGasto, string> = { albaran: "Albarán", factura: "Factura", ticket: "Ticket", otro: "Otro" };
+export const PAGOS = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia", domiciliacion: "Domiciliación" } as const;
+export const ESTADOS: Record<EstadoLectura, string> = {
   preparando: "Preparando el documento…",
   "cargando-lector": "Descargando el lector (solo la primera vez, unos 27 MB)…",
   leyendo: "Leyendo el documento…",
@@ -69,7 +69,7 @@ const hoy = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }
 const nombreDeMes = (fecha: string) =>
   new Intl.DateTimeFormat("es-ES", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(Number(fecha.slice(0, 4)), Number(fecha.slice(5, 7)) - 1, 1)));
 
-interface Borrador {
+export interface Borrador {
   id?: string;
   fecha: string;
   tipo: TipoGasto;
@@ -90,7 +90,7 @@ interface Borrador {
   ms?: number;
 }
 
-const vacio = (): Borrador => ({
+export const vacio = (): Borrador => ({
   fecha: hoy(),
   tipo: "factura",
   proveedor: "",
@@ -105,7 +105,7 @@ const vacio = (): Borrador => ({
   documento_path: null,
 });
 
-const deGasto = (g: Gasto): Borrador => ({
+export const deGasto = (g: Gasto): Borrador => ({
   id: g.id,
   fecha: g.fecha,
   tipo: g.tipo,
@@ -121,7 +121,7 @@ const deGasto = (g: Gasto): Borrador => ({
   documento_path: g.documento_path,
 });
 
-const deLectura = (r: GastoLeido, doc: DocumentoLeido): Borrador => ({
+export const deLectura = (r: GastoLeido, doc: DocumentoLeido): Borrador => ({
   ...vacio(),
   fecha: r.fecha ?? hoy(),
   tipo: r.tipo,
@@ -415,7 +415,7 @@ function ListaProveedores({ proveedores, onCambio }: { proveedores: ProveedorGas
   );
 }
 
-function EditorGasto({
+export function EditorGasto({
   inicial,
   proveedores,
   onClose,

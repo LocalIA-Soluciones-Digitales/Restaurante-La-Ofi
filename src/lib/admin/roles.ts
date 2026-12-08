@@ -21,10 +21,10 @@ export interface Seccion {
 }
 
 // De momento el encargado (Carlos) solo ve lo que usa: el resumen de lo que se recoge,
-// pedidos para recoger («Pedidos», no la pantalla de cocina), encargos de vino, menú del
-// día, carta y eventos. También Reservas, pero solo para los presupuestos y grupos que le
-// piden por WhatsApp/Instagram (sin la vista «Por mesas»: comedor y despacho aún no están
-// abiertos). Ni mesas, TPV o caja.
+// pedidos para recoger («Pedidos», no la pantalla de cocina), encargos de vino, gastos
+// (albaranes con OCR), menú del día, carta y eventos. También Reservas, pero solo para los
+// presupuestos y grupos que le piden por WhatsApp/Instagram (sin la vista «Por mesas»:
+// comedor y despacho aún no están abiertos). Ni mesas, TPV o caja.
 const TODOS = ["admin", "encargado", "camarero", "cocina"] as const;
 const SALA = ["admin", "camarero"] as const;
 const SERVICIO = ["admin", "encargado", "camarero"] as const;
@@ -41,6 +41,7 @@ export const SECCIONES: Seccion[] = [
   { href: "/admin/reservas", label: "Reservas", icon: "calendar", roles: RESERVAS, grupo: "servicio" },
   { href: "/admin/pedidos", label: "Pedidos", icon: "bag", roles: SERVICIO, grupo: "servicio" },
   { href: "/admin/encargos", label: "Encargos de vino", icon: "wine", roles: SERVICIO, grupo: "servicio" },
+  { href: "/admin/gastos", label: "Gastos", icon: "receipt", roles: GESTION, grupo: "gestion" },
   { href: "/admin/menu-del-dia", label: "Menú del día", icon: "sun", roles: GESTION, grupo: "gestion" },
   { href: "/admin/carta", label: "Carta", icon: "utensils", roles: GESTION, grupo: "gestion" },
   { href: "/admin/eventos", label: "Eventos", icon: "music", roles: GESTION, grupo: "gestion" },

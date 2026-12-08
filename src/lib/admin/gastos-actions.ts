@@ -2,6 +2,7 @@
 
 import { rpcAdmin } from "@/lib/admin/actions";
 import { obtenerSesionAdmin, supabaseStaff } from "@/lib/admin/session";
+import { aIndice, buscarEnGastos, normalizar, type GastoIndice } from "@/lib/gastos/control";
 import type { ResultadoAccion } from "@/lib/pedidos/types";
 import { PGLITE_ACTIVO } from "@/lib/supabase/dev-pglite";
 
@@ -13,6 +14,18 @@ const BUCKET = "laofi-gastos";
 
 export async function gastosEntre<T>(desde: string, hasta: string) {
   return rpcAdmin<T>("laofi_admin_gastos", { p_desde: desde, p_hasta: hasta });
+}
+
+/**
+ * Busca en todo el historial por número, proveedor o CIF (el panel ya busca al
+ * instante en los últimos meses; esto es para lo más antiguo). Devuelve solo lo
+ * que hace falta para la lista.
+ */
+export async function buscarGastosHistorial(consulta: string): Promise<ResultadoAccion<GastoIndice[]>> {
+  if (normalizar(consulta).length < 2) return { ok: true, data: [] };
+  const r = await gastosEntre<{ gastos: GastoIndice[] }>("2000-01-01", "2999-12-31");
+  if (!r.ok) return r;
+  return { ok: true, data: buscarEnGastos(r.data?.gastos ?? [], consulta, 100).map(aIndice) };
 }
 
 export async function guardarGasto<T>(gasto: Record<string, unknown>) {

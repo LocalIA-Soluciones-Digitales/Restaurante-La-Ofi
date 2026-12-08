@@ -76,6 +76,21 @@ export const AYUDA: Record<string, AyudaSeccion> = {
       "«Historial de hoy» recupera comandas ya servidas o canceladas.",
     ],
   },
+  "/admin/gastos": {
+    resumen: "El control de gastos: cuánto se gasta cada día, semana y mes, en qué y a qué proveedores, y cuánto se va en bebida. Los albaranes se leen con la cámara.",
+    pasos: [
+      "Elige Día, Semana o Mes arriba y muévete con las flechas. La cifra grande es lo gastado; debajo, si sube o baja frente al periodo anterior.",
+      "Para apuntar un albarán, «Foto al albarán» (en el móvil, abajo del todo): se lee solo en el teléfono, revisas lo leído y guardas.",
+      "Para encontrar un albarán, escribe en el buscador su número, el proveedor o el CIF: sale al momento, con el total de lo encontrado.",
+      "Toca cualquier albarán para ver la foto, corregirlo o borrarlo.",
+    ],
+    consejos: [
+      "Toca una categoría para ver solo sus albaranes, o un proveedor para ver todos los suyos.",
+      "«Bodega» compara lo comprado en bebida este mes con la media: si sale en rojo, revisa lo que ya hay antes de pedir más.",
+      "El buscador mira los últimos 12 meses; «Buscar también en años anteriores» mira todo.",
+      "En el ordenador, la tecla «/» lleva directa al buscador.",
+    ],
+  },
   "/admin/resumen": {
     resumen: "Lo que se recoge en barra cada día: los platos del día para llevar y las botellas de vino encargadas, con su hora y en qué paso está cada encargo.",
     pasos: [

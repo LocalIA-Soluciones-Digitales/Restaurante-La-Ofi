@@ -134,11 +134,26 @@ export interface BarraPrevista {
  * Barras de ventas reales + previstas (mismas tinta y escala; las previstas van
  * rayadas con banda de confianza) y línea de media. Leyenda siempre visible.
  */
-export function BarrasPrevision({ titulo, datos, formato, media, alto = 200 }: { titulo: string; datos: BarraPrevista[]; formato: (v: number) => string; media?: number; alto?: number }) {
+export function BarrasPrevision({
+  titulo,
+  datos,
+  formato,
+  media,
+  alto = 200,
+  ajustar = false,
+}: {
+  titulo: string;
+  datos: BarraPrevista[];
+  formato: (v: number) => string;
+  media?: number;
+  alto?: number;
+  /** Encajar en el ancho disponible (sin scroll lateral en el móvil). */
+  ajustar?: boolean;
+}) {
   const [activo, setActivo] = useState<number | null>(null);
   const max = Math.max(1, ...datos.map((d) => Math.max(d.valor, d.alto ?? 0, d.referencia ?? 0)), media ?? 0) * 1.08;
   const [caja, disponible] = useAncho();
-  const ancho = Math.max(320, disponible, datos.length * 12);
+  const ancho = ajustar ? Math.max(200, disponible) : Math.max(320, disponible, datos.length * 12);
   const barra = ancho / Math.max(1, datos.length);
   const y = (v: number) => alto - (v / max) * (alto - 4);
   const rayado = `rayado-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
