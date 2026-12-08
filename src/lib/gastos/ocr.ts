@@ -212,16 +212,70 @@ export function limpiarNombre(texto: string): string {
 }
 
 export function leerFecha(l: string): string | null {
-  const m = l.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\b/);
+  // También al revés, como la escriben algunos TPV: «2026-12-02».
+  const iso = l.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/);
+  const m = iso ? [iso[0], iso[3], iso[2], iso[1]] : l.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\b/);
   if (!m) return null;
   const [d, mes, a] = [Number(m[1]), Number(m[2]), m[3]!.length === 2 ? 2000 + Number(m[3]) : Number(m[3])];
   if (d < 1 || d > 31 || mes < 1 || mes > 12 || a < 2020 || a > 2100) return null;
   return `${a}-${String(mes).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
+// Fechas que no son la del documento.
+const OTRA_FECHA = /(vto|venc|caduc|consumo|lote|dlc|pedido|valor|nacim|entrega|reparto|alta\b|imprim)/i;
+
+/**
+ * Fecha del documento: la de la fila con «Fecha», la que hay debajo o al lado
+ * de la casilla «Fecha», la primera que no sea de caducidad, pedido o
+ * vencimiento y, si no, la del código TicketBAI.
+ */
+function leerFechaDocumento(filas: string[], cajas: Caja[], tbai: string | null): string | null {
+  for (const l of filas) {
+    if (/fecha/i.test(l) && !OTRA_FECHA.test(l.replace(/fecha\s+(albar[aá]n|factura)/i, ""))) {
+      const f = leerFecha(l.slice(l.search(/fecha/i)));
+      if (f) return f;
+    }
+  }
+  const porCasilla = valorDeEtiqueta(cajas, /^fecha(\s+(albar[aá]n|factura|documento))?\s*:?$/i, (t) => leerFecha(t));
+  if (porCasilla) return porCasilla;
+  for (const l of filas) {
+    if (OTRA_FECHA.test(l)) continue;
+    const f = leerFecha(l);
+    if (f) return f;
+  }
+  return tbai;
+}
+
+/**
+ * Valor de una casilla con su título («ALBARÁN» encima de «SD 64886», «Albarán:
+ * 7A-5121»): el trozo a la derecha del título, en la misma línea, o el de
+ * debajo en la misma columna. `leer` dice si el trozo vale y lo convierte.
+ */
+function valorDeEtiqueta<T>(cajas: Caja[], etiqueta: RegExp, leer: (texto: string) => T | null): T | null {
+  for (const l of cajas.filter((c) => etiqueta.test(c.text.trim()))) {
+    const h = l.height;
+    const cx = l.x + l.width / 2;
+    const derecha = cajas
+      .filter((c) => c !== l && c.x >= l.x + l.width - 4 && c.x - (l.x + l.width) < h * 14 && Math.abs(c.cy - l.cy) < Math.max(h, c.height) * 0.8)
+      .sort((a, b) => a.x - b.x);
+    const debajo = cajas
+      .filter((c) => c !== l && c.cy > l.cy + h * 0.3 && c.cy - l.cy < h * 3.4 && Math.abs(c.x + c.width / 2 - cx) < Math.max(l.width, c.width) * 0.75)
+      .sort((a, b) => a.cy - b.cy);
+    // «Albarán:» pide el valor al lado; un título de columna («N° Albarán»), debajo.
+    const orden = /:\s*$/.test(l.text) ? [derecha[0], debajo[0], debajo[1], derecha[1]] : [debajo[0], debajo[1], derecha[0]];
+    for (const c of orden) {
+      if (!c) continue;
+      const v = leer(c.text);
+      if (v != null) return v;
+    }
+  }
+  return null;
+}
+
 // CIF/NIF español: letra + 7 dígitos + control (B95719746), DNI (12345678Z),
 // NIE (X1234567L). El OCR confunde a veces O/0 e I/1 en los dígitos.
-const CIF_RE = /\b([ABCDEFGHJKLMNPQRSUVW][\s.-]?\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?[0-9A-J]|[XYZ][\s.-]?\d{7}[\s.-]?[A-Z]|\d{8}[\s.-]?[A-Z])\b/g;
+// Con «ES» delante (NIF intracomunitario: «ESB20556908») también vale.
+const CIF_RE = /\b(?:ES)?([ABCDEFGHJKLMNPQRSUVW][\s.-]?\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?[0-9A-J]|[XYZ][\s.-]?\d{7}[\s.-]?[A-Z]|\d{8}[\s.-]?[A-Z])\b/g;
 
 export function leerCifs(filas: string[]): string[] {
   const vistos: string[] = [];
@@ -230,36 +284,89 @@ export function leerCifs(filas: string[]): string[] {
       const c = m[1]!.replace(/[\s.-]/g, "");
       if (!vistos.includes(c)) vistos.push(c);
     }
+    // La «B» leída como «8» justo tras «CIF»/«NIF» («CIF 895074472»): vale si cuadra el control.
+    for (const m of l.toUpperCase().matchAll(/\b(?:C\.?\s?I\.?\s?F|N\.?\s?I\.?\s?F)\.?\s*:?\s*8(\d{8})\b/g)) {
+      const c = `B${m[1]}`;
+      if (cifValido(c) && !vistos.includes(c)) vistos.push(c);
+    }
   }
   return vistos;
+}
+
+/** Dígito o letra de control de un CIF, DNI o NIE: descarta los mal leídos. */
+export function cifValido(cif: string): boolean {
+  const c = cif.toUpperCase();
+  const dni = c.match(/^([XYZ]|\d)(\d{7})([A-Z])$/);
+  if (dni) {
+    const n = Number(`${"XYZ".indexOf(dni[1]!) >= 0 ? "XYZ".indexOf(dni[1]!) : dni[1]}${dni[2]}`);
+    return "TRWAGMYFPDXBNJZSQVHLCKE"[n % 23] === dni[3];
+  }
+  const m = c.match(/^([ABCDEFGHJKLMNPQRSUVW])(\d{7})([0-9A-J])$/);
+  if (!m) return false;
+  const d = m[2]!.split("").map(Number);
+  const suma = d.reduce((t, x, i) => t + (i % 2 === 0 ? Math.floor((x * 2) / 10) + ((x * 2) % 10) : x), 0);
+  const control = (10 - (suma % 10)) % 10;
+  return m[3] === String(control) || m[3] === "JABCDEFGHI"[control];
+}
+
+/** El CIF del emisor que va en el código TicketBAI («TBAI-B48765242-021226-…»). */
+function cifTicketBai(filas: string[]): { cif: string; fecha: string | null } | null {
+  for (const l of filas) {
+    const m = l.toUpperCase().match(/TBAI-?\s*([A-Z0-9]{9})-?\s*(\d{6})/);
+    if (m) {
+      const [d, mes, a] = [m[2]!.slice(0, 2), m[2]!.slice(2, 4), m[2]!.slice(4, 6)];
+      return { cif: m[1]!, fecha: leerFecha(`${d}/${mes}/20${a}`) };
+    }
+  }
+  return null;
 }
 
 const SUFIJO_EMPRESA = /\b(s\.?\s?l\.?\s?u?\.?|s\.?\s?a\.?\s?u?\.?|s\.?\s?coop\.?|s\.?\s?c\.?)(\s|$|,|-)/i;
 const EMPRESA_EN_FRASE = /((?:[A-ZÁÉÍÓÚÑ][\wáéíóúñ.&'-]*\s+(?:y\s+|de\s+)?){1,5})(S\.\s?L\.?\s?U?\.?|S\.\s?A\.?\s?U?\.?|SL|SA)(?=[\s.,;]|$)/;
 
-function leerProveedorTexto(filas: string[], esPropio: (t: string) => boolean): string | null {
+// Lo que no es el nombre de un proveedor: direcciones, contacto, títulos de
+// casillas y palabras del propio documento.
+const NO_PROVEEDOR =
+  /cliente|albar[aá]n|factura|ticket|fecha|tel[eé]?f|tfno|tlf|fax|e-?mail|@|www|\.(com|es|net|org|eus)\b|c\/|\bcl\.|calle|avda|avenida|barrio|\bpol\b|pol\.|pol[ií]gono|pgno|parcela|\bpab\b|pab\.|pabell[oó]n|\bnave\b|edif|apartado|ctra|carretera|bizkaia|vizcaya|bilbao|derio|zamudio|p[aá]gina|\bhoja\b|copia|original|descripci|art[ií]culo|c[oó]digo|cantidad|precio|importe|pedido|\bpago\b|contacto|referencia|solicitante|\bventa\b|bultos|nombre|direcci|poblaci|raz[oó]n|provincia|operario|agente|vendedor|transportista|representante|observaciones|firma|conformidad/i;
+
+function leerProveedorTexto(filas: string[], esPropio: (t: string) => boolean, filaCif: number | null): string | null {
   const limpiar = (t: string) =>
     t
       .replace(/\s*-?\s*(C\.?I\.?F\.?|N\.?I\.?F\.?)?:?\s*[A-Z]-?\d{7,8}[A-Z0-9]?\s*$/i, "")
       .replace(/[.\s]+$/, (m) => (m.includes(".") ? "." : ""))
       .replace(/\s+/g, " ")
       .trim();
-  const ajeno = (t: string) => !esPropio(t);
-  const trozos = filas.slice(0, 14).flatMap((l) => l.split(/\s{2,}/));
-  const conSufijo = (t: string) => t.trim().split(/\s+/).length <= 7 && SUFIJO_EMPRESA.test(t + " ") && /[a-z]{3,}/i.test(t) && ajeno(t) && !/@/.test(t);
+  const ajeno = (t: string) => !esPropio(t) && !/^\s*(cliente|nombre|raz[oó]n)\b/i.test(t);
+  // La cabecera: hasta la tabla de productos (o las 14 primeras filas).
+  const fin = filas.findIndex((l, i) => i > 2 && esCabecera(l));
+  const cabeceraFilas = filas.slice(0, Math.min(14, fin > 0 ? fin : 14));
+  const trozos = cabeceraFilas.flatMap((l) => l.split(/\s{2,}/));
+  const conSufijo = (t: string) =>
+    t.trim().split(/\s+/).length <= 7 && (SUFIJO_EMPRESA.test(t + " ") || /,\s*S\.\s?L/i.test(t)) && /[a-z]{3,}/i.test(t) && ajeno(t) && !/@/.test(t);
+  const valido = (t: string) => /[a-z]{3,}/i.test(t) && !/^\s*\d/.test(t) && !/\d{3,}/.test(t) && ajeno(t) && !NO_PROVEEDOR.test(t);
+
+  // 1) En la cabecera, con «S.L.», «S.A.»…
   const cabecera = trozos.find(conSufijo);
   if (cabecera) return limpiar(cabecera);
+  // 2) La línea justo encima del CIF del proveedor (un autónomo: «JUAN PÉREZ GIL» / «NIF: 12345678Z»).
+  if (filaCif != null && filaCif < 14) {
+    const encima = (filas[filaCif - 1] ?? "").split(/\s{2,}/).find((t) => valido(t) && t.trim().split(/\s+/).filter((p) => /[a-z]{3,}/i.test(p)).length >= 2);
+    if (encima) return limpiar(encima);
+  }
+  // 3) La letra pequeña: «fichero propiedad de LAGUN-ON, S.L.», «responsabilidad de GUTIÉRREZ ANGULO, S.L.».
+  for (const l of filas) {
+    const m = l.match(/(?:propiedad|responsabilidad)\s+de\s+([A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.&' -]{2,40}?),?\s*(S\.?\s?L\.?\s?U?\.?|S\.?\s?A\.?\s?U?\.?)(?=[\s.,;]|$)/i);
+    if (m && ajeno(m[1]!)) return limpiar(`${m[1]}, ${m[2]}`);
+  }
+  // 4) El primer nombre de la cabecera (el logo suele ser la marca: «EMICAR», «BELAKO»).
+  const elegido = trozos.find(valido);
+  if (elegido) return limpiar(elegido);
+  // 5) Cualquier línea con nombre de sociedad.
   for (const l of filas) {
     const m = l.match(EMPRESA_EN_FRASE);
     if (m && ajeno(m[0]) && !/^(De|En|La|El|Los|Las)\s/.test(m[1]!)) return limpiar(m[0]);
   }
-  const valido = (t: string) =>
-    /[a-z]{3,}/i.test(t) &&
-    !/\d{3,}/.test(t) &&
-    ajeno(t) &&
-    !/cliente|albar[aá]n|factura|ticket|fecha|tel[eé]?f|e-?mail|@|www|\.(com|es|net|org|eus)\b|c\/|calle|avda|pol[ií]gono|bizkaia|vizcaya|bilbao/i.test(t);
-  const elegido = trozos.find(valido);
-  return elegido ? limpiar(elegido) : null;
+  return null;
 }
 
 /** El proveedor de la memoria: por CIF (casi siempre se lee bien) o por sus pistas en la cabecera. */
@@ -306,16 +413,58 @@ function leerTipo(filas: string[]): TipoGasto {
   return "factura";
 }
 
-// Nº de documento: «A26 / 5055», «M10780», «2026_1_21914», «FV-2026/0012».
-const NUM_DOC = String.raw`[A-Z]{1,3}-?\d{2,}(?:-\d{2,})+|[A-Z]{1,4}[-/ ]?\d{2,4}\s?\/\s?\d{2,}|\d{2,4}\s?\/\s?\d{3,}|[A-Z]{1,3}\/[A-Z]{2,4}\/\d{3,}|\d{4}_\d+_\d+|[A-Z]{1,3}\d{0,4}-?\d{3,}|\d{4,}|\d{1,3}(?:\.\d{3})+`;
+// Nº de documento: «A26 / 5055», «M10780», «2026_1_21914», «FV-2026/0012»,
+// «26-00/12754», «APAS/26/246447», «B1/289», «2/3829».
+const NUM_DOC = String.raw`[A-Z]{1,3}-?\d{2,}(?:-\d{2,})+|\d{2}-\d{2}\/\d{3,}|[A-Z]{1,5}\/\d{2,4}\/\d{3,}|[A-Z]{1,4}[-/ ]?\d{2,4}\s?\/\s?\d{2,}|[A-Z]{1,3}\d{1,4}\/\d{2,}|\d{1,4}\s?\/\s?\d{3,}|[A-Z]{1,3}\/[A-Z]{2,4}\/\d{3,}|\d{4}_\d+_\d+|[A-Z]{1,3}\d{0,4}-?\d{3,}|\d{4,}|\d{1,3}(?:\.\d{3})+`;
 
-function leerNumero(filas: string[], tipo: TipoGasto): string | null {
-  const palabra = tipo === "albaran" ? String.raw`albar[aá]n` : String.raw`(?:factura(?:\s*simplificada)?|ticket|tique|albar[aá]n)`;
+// Filas con números que no son el del documento (registro sanitario, mercantil,
+// lotes, pedidos, cliente, teléfonos, CIF).
+const NO_ES_NUMERO = /r\.?\s?g\.?\s?s\.?\s?(e\.?\s?a\.?\s?a|a)\b|rgseaa|registro|\btomo\b|folio|inscrip|tbai|\blote|\bdlc\b|caducidad|pedido|c[oó]d(igo)?\.?\s*cliente|tel[eé]?f|tfno|\bfax\b|c\.?\s?i\.?\s?f|n\.?\s?i\.?\s?f|whatsapp/i;
+
+/** El nº que hay en el trozo de una casilla («SD 64886», «26003735/ 1»), sin la fecha que a veces va pegada. */
+function numeroDeCasilla(texto: string, propioCif: string | null): string | null {
+  // Tal cual viene escrito (las marcas de la foto lo buscan así), sin la fecha ni el «Nº».
+  const limpio = texto
+    .replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g, " ")
+    .replace(/^\s*(n[º°o]\.?|:)\s*/i, "")
+    .replace(/[\s/:.-]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const t = limpio.replace(/\s*\/\s*/g, "/");
+  if (!/^[A-Z]{0,5}[\s/-]?\d[\dA-Z./ -]*$/i.test(t) || (t.match(/\d/g)?.length ?? 0) < 3 || t.length > 20) return null;
+  const compacto = t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (compacto === propioCif || cifValido(compacto)) return null;
+  return limpio;
+}
+
+function leerNumero(filas: string[], cajas: Caja[], tipo: TipoGasto, propioCif: string | null): string | null {
+  // 1) «Albarán nº 540025», «ALBARAN APAS/26/246447», «Fact: GA26/10989», «Número: A614061336».
+  const palabras = tipo === "albaran" ? [String.raw`albar[aá]n`] : [String.raw`(?:factura(?:\s*simplificada)?|fact\.?|ticket|tique)`, String.raw`albar[aá]n`];
+  for (const palabra of palabras) {
+    for (const l of filas) {
+      const m = l.match(new RegExp(String.raw`${palabra}\s*(?:n[º°o.]{0,2}|num(?:ero)?\.?|nr\.?)?\s*[:.]?\s*(${NUM_DOC}|\d{3,})(?![\d/.,])`, "i"));
+      if (/total|importe|base\b|deuda/i.test(l)) continue;
+      if (m?.[1] && !leerFecha(m[1]) && numeroDeCasilla(m[1], propioCif)) return m[1].replace(/\s+/g, " ").trim();
+    }
+  }
   for (const l of filas) {
-    const m =
-      l.match(new RegExp(String.raw`${palabra}\b[^\d]{0,25}?(?:\d{1,2}\/\d{1,2}\/\d{2,4}\s+)?(${NUM_DOC}|\d{2,})\b`, "i")) ??
-      l.match(new RegExp(String.raw`\bn[º°o.]{1,2}\s*(?:de\s+)?(?:factura|doc(?:umento)?\.?|ticket)?\s*:?\s*(${NUM_DOC})`, "i"));
-    if (m?.[1] && !leerFecha(m[1])) return m[1].replace(/\s+/g, " ").trim();
+    if (NO_ES_NUMERO.test(l)) continue;
+    const m = l.match(new RegExp(String.raw`(?:\bn[º°o]\.?|\bn[uú]mero)\s*(?:de\s+)?(?:factura|doc(?:umento)?\.?|ticket|albar[aá]n)?\s*:?\s*(${NUM_DOC})`, "i"));
+    if (m?.[1] && !leerFecha(m[1]) && numeroDeCasilla(m[1], propioCif)) return m[1].replace(/\s+/g, " ").trim();
+  }
+  // 2) La casilla con el título («ALBARÁN» encima de «SD 64886», «FACTURA» encima de «F3839»).
+  const titulo = tipo === "albaran" ? /^(n[º°o]\.?\s*)?albar[aá]n(\s*n[º°o]\.?)?\s*:?$/i : /^(n[º°o]\.?\s*)?(factura|fact\.?)(\s*n[º°or]\.?)?\s*:?$/i;
+  const porCasilla =
+    valorDeEtiqueta(cajas, titulo, (t) => numeroDeCasilla(t, propioCif)) ??
+    valorDeEtiqueta(cajas, /^(n[º°o]\.?\s*)?(albar[aá]n|factura|n[uú]mero|documento)(\s*n[º°o]\.?)?\s*:?$/i, (t) => numeroDeCasilla(t, propioCif));
+  if (porCasilla) return porCasilla;
+  // 3) Títulos «FECHA  ALBARÁN …» en una sola tira (impresora de agujas) y debajo «4/12/2026  361258 …».
+  for (let i = 0; i + 1 < filas.length; i++) {
+    // «EECHA»: con el subrayado de la impresora, la F se lee como E.
+    if (!/[fe]echa.{0,20}(albar[aá]n|factura)/i.test(filas[i]!) || /\d{3}/.test(filas[i]!)) continue;
+    const m = filas[i + 1]!.match(/^\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\s+([A-Z]{0,4}\s?\d[\d/.-]{2,})/i);
+    const n = m && numeroDeCasilla(m[1]!, propioCif);
+    if (n) return n;
   }
   // El nº debajo de los títulos («NÚMERO  FECHA  CLIENTE» → «21779  15/10/2026  …»,
   // «Nº Albarán  Fecha Albarán» → «A / 129  28-04-2023»).
@@ -354,7 +503,46 @@ export function leerIva(filas: string[]): IvaLeido[] {
       }
     }
   }
+  // Debajo del cuadro de IVA («Base IVA  %IVA  Imp.IVA», «TOTAL IMP. … BASE % IVA»),
+  // aunque el tipo no lleve «%» («449,20  21  94,33») o no se lea: el tipo sale
+  // de la cuenta (base × tipo = cuota, con el redondeo de cada proveedor).
+  // El título del cuadro a veces ocupa dos filas («BASE IMPONIBLE  %» / «I.V.A.  R.E.»).
+  const cuadroIva = (l: string) => /base|imponible|b\.\s?imp/i.test(l) && /i\.?\s?v\.?\s?a|impuesto|cuota|tax/i.test(l);
+  filas.forEach((cab, i) => {
+    if (!cuadroIva(cab) && !(decimales(cab).length === 0 && cuadroIva(`${cab} ${filas[i + 1] ?? ""}`))) return;
+    for (const l of filas.slice(i, i + 5)) {
+      const nums = decimales(l.replace(/\d{1,2}(?:[.,]\d{1,2})?\s*%/g, " ")).filter((n) => n > 0);
+      for (let a = 0; a < nums.length; a++) {
+        for (let b = 0; b < nums.length; b++) {
+          const [base, cuota] = [nums[a]!, nums[b]!];
+          if (a === b || cuota >= base) continue;
+          const t = tipoPorCuenta(base, cuota);
+          if (t && !r.has(t)) {
+            r.set(t, { tipo: t, base, cuota });
+            a = nums.length;
+            break;
+          }
+        }
+      }
+    }
+  });
+  // «Base Imponible: 174.00€» y «Impuestos: 6.96€» en filas distintas.
+  if (!r.size) {
+    const i = filas.findIndex((l) => /base\s*imponible|total\s*base/i.test(l) && decimales(l).length === 1);
+    const j = filas.findIndex((l, k) => k > i && k <= i + 3 && /impuesto|cuota|i\.?\s?v\.?\s?a/i.test(l) && decimales(l).length === 1);
+    if (i >= 0 && j >= 0) {
+      const [base, cuota] = [decimales(filas[i]!)[0]!, decimales(filas[j]!)[0]!];
+      const t = tipoPorCuenta(base, cuota);
+      if (t) r.set(t, { tipo: t, base, cuota });
+    }
+  }
   return [...r.values()].sort((a, b) => b.tipo - a.tipo);
+}
+
+/** El tipo de IVA (21, 10, 4, 5) con el que base y cuota cuadran, o null. */
+function tipoPorCuenta(base: number, cuota: number): number | null {
+  if (base < 0.5) return null;
+  return [21, 10, 4, 5].find((t) => Math.abs(base * (t / 100) - cuota) <= 0.015 + cuota * 0.0005) ?? null;
 }
 
 export interface OpcionesLectura {
@@ -369,11 +557,23 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
   const filas = agruparFilas(cajas);
   const texto = filas.map(textoFila);
   const propiosCif = opciones.propios?.cif?.toUpperCase().replace(/[^A-Z0-9]/g, "") || null;
-  const nombresPropios = (opciones.propios?.nombres ?? []).map(normalizarGasto).filter((n) => n.length >= 4);
-  const esPropio = (t: string) => nombresPropios.some((n) => normalizarGasto(t).includes(n));
-  const cifs = leerCifs(texto).filter((c) => c !== propiosCif);
+  // El restaurante sale como cliente («OROTELA S.L.», «LA OFI, BAR», «OFI»): nunca es el proveedor.
+  const alfa = (t: string) => normalizarGasto(t).replace(/[^a-z0-9]/g, "");
+  const nombresPropios = (opciones.propios?.nombres ?? []).map((n) => alfa(n).replace(/(slu|sl|sau|sa)$/, "")).filter((n) => n.length >= 3);
+  const esPropio = (t: string) => {
+    const a = alfa(t);
+    return a.length > 0 && nombresPropios.some((n) => a.includes(n) || (a.length >= 3 && n.includes(a) && a.length >= n.length * 0.6));
+  };
+  // Su CIF, también mal leído en una cifra («B76982597»).
+  const casiPropio = (c: string) => !!propiosCif && c.length === propiosCif.length && [...c].filter((x, i) => x !== propiosCif[i]).length <= 1;
+  const tbai = cifTicketBai(texto);
+  const cifs = [...new Set([...(tbai && !casiPropio(tbai.cif) ? [tbai.cif] : []), ...leerCifs(texto)])]
+    .filter((c) => !casiPropio(c))
+    // Los que cuadran con su control, primero.
+    .sort((a, b) => Number(cifValido(b)) - Number(cifValido(a)));
   const conocido = proveedorEnMemoria(texto, cifs, opciones.memoria ?? []);
-  const leido = leerProveedorTexto(texto, esPropio);
+  const filaCif = cifs.length ? texto.findIndex((l) => l.toUpperCase().replace(/[\s.-]/g, "").includes(cifs[0]!)) : -1;
+  const leido = leerProveedorTexto(texto, esPropio, filaCif >= 0 ? filaCif : null);
   const tipo = leerTipo(texto);
 
   const r: GastoLeido = {
@@ -383,14 +583,14 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
     proveedorId: conocido?.id ?? null,
     cif: conocido?.cif ?? cifs[0] ?? null,
     fecha: null,
-    numero: leerNumero(texto, tipo),
+    numero: leerNumero(texto, cajas, tipo, propiosCif),
     categoria: conocido?.categoria ?? null,
     total: null,
     iva: leerIva(texto),
     lineas: [],
     texto,
   };
-  for (const l of texto) r.fecha ??= leerFecha(l);
+  r.fecha = leerFechaDocumento(texto, cajas, tbai?.fecha ?? null);
 
   // 1) Filas de números de producto, por debajo de la cabecera de la tabla.
   const iCab = filas.findIndex((f) => esCabecera(textoFila(f)));
@@ -489,6 +689,11 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
       if (m?.[2]) r.total = aNumero(m[2]);
     }
   }
+  // La casilla «TOTAL» con el importe debajo o al lado («TOTAL» / «89,64», «TOTAL (€)» / «80,50»).
+  r.total ??= valorDeEtiqueta(cajas, /^(tot(al)?\.?\s*(albar[aá]n|factura|documento|a\s+pagar|ttc|\(?[€c]\)?)?|importe\s+total|total\s+a\s+pagar)\s*:?$/i, (t) => {
+    const n = decimales(t.replace(/€|eur/gi, ""));
+    return n.length === 1 && n[0]! > 0 ? n[0]! : null;
+  });
   const suma = sumaLineas(r.lineas);
   if (r.total == null && suma > 0) {
     const posibles = numsTras.filter((n) => n >= suma - 0.05 && n <= suma * 1.22 + 0.05);

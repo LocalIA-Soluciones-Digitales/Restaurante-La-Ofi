@@ -7,7 +7,7 @@ import { VentasPanel, type Ventas } from "@/components/admin/VentasPanel";
 import { listar, rpcAdmin } from "@/lib/admin/actions";
 import { gastosEntre } from "@/lib/admin/gastos-actions";
 import type { DatosFiscales } from "@/lib/print/ticket";
-import { SITE } from "@/lib/site";
+import { datosPropios } from "@/lib/gastos/propios";
 
 export const metadata: Metadata = { title: "Contabilidad" };
 export const dynamic = "force-dynamic";
@@ -70,7 +70,7 @@ async function Gastos({ mes, desde, hasta }: { mes: string; desde: string; hasta
       mes={mes}
       gastos={r.data.gastos}
       proveedores={r.data.proveedores}
-      propios={{ nombres: [SITE.name, SITE.shortName, ...(fiscal.razon_social ? [fiscal.razon_social] : [])], cif: fiscal.nif ?? null }}
+      propios={datosPropios(fiscal)}
     />
   );
 }

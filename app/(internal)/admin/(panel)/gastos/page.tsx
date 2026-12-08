@@ -6,7 +6,7 @@ import { listar } from "@/lib/admin/actions";
 import { gastosEntre } from "@/lib/admin/gastos-actions";
 import { aIndice, fechaValida, hoyMadrid, inicioDeMeses, periodo, sumarDias, ultimosMeses, type TipoPeriodo } from "@/lib/gastos/control";
 import type { DatosFiscales } from "@/lib/print/ticket";
-import { SITE } from "@/lib/site";
+import { datosPropios } from "@/lib/gastos/propios";
 
 export const metadata: Metadata = { title: "Gastos" };
 export const dynamic = "force-dynamic";
@@ -85,7 +85,7 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
         indice={todos.map(aIndice)}
         indiceDesde={desde}
         proveedores={r.data.proveedores}
-        propios={{ nombres: [SITE.name, SITE.shortName, ...(fiscal.razon_social ? [fiscal.razon_social] : [])], cif: fiscal.nif ?? null }}
+        propios={datosPropios(fiscal)}
       />
     </>
   );

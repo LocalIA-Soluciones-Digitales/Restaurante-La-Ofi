@@ -233,6 +233,51 @@ async function leerPdf(file: File, estado: (e: EstadoLectura) => void): Promise<
   return { cajas: leidas, jpeg, ancho: total.width, alto: total.height, ms, origen: "pdf-escaneado" };
 }
 
+/** La foto girada 90°, 180° o 270° (en el sentido de las agujas del reloj). */
+function girar(c: HTMLCanvasElement, grados: 90 | 180 | 270): HTMLCanvasElement {
+  const lado = grados !== 180;
+  const r = lienzo(lado ? c.height : c.width, lado ? c.width : c.height);
+  const ctx = r.getContext("2d")!;
+  ctx.translate(r.width / 2, r.height / 2);
+  ctx.rotate((grados * Math.PI) / 180);
+  ctx.drawImage(c, -c.width / 2, -c.height / 2);
+  return r;
+}
+
+/** Trozos con pinta de texto de verdad: una foto de lado da muy pocos. */
+const legibles = (cajas: OcrCaja[]) => cajas.filter((c) => /[a-záéíóúñ]{3,}/i.test(c.text) || /\d[\d.,/]{2,}/.test(c.text)).length;
+const LEGIBLES_MIN = 12;
+
+/** Si las líneas de texto van en vertical (foto de lado): bordes más concentrados por columnas que por filas. */
+function pareceDeLado(fuente: HTMLCanvasElement): boolean {
+  const escala = 400 / Math.max(fuente.width, fuente.height);
+  const c = lienzo(fuente.width * escala, fuente.height * escala);
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(fuente, 0, 0, c.width, c.height);
+  const { data, width: w, height: h } = ctx.getImageData(0, 0, c.width, c.height);
+  const g = (i: number) => data[i * 4]! * 0.299 + data[i * 4 + 1]! * 0.587 + data[i * 4 + 2]! * 0.114;
+  const filas = new Float32Array(h);
+  const columnas = new Float32Array(w);
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (Math.abs(g(i + 1) - g(i - 1)) + Math.abs(g(i + w) - g(i - w)) > 60) {
+        filas[y]!++;
+        columnas[x]!++;
+      }
+    }
+  const concentracion = (v: Float32Array) => {
+    let s = 0;
+    let s2 = 0;
+    for (const f of v) {
+      s += f;
+      s2 += f * f;
+    }
+    return s ? (s2 * v.length) / (s * s) : 0;
+  };
+  return concentracion(columnas) > concentracion(filas) * 1.15;
+}
+
 export async function leerDocumento(file: File, estado: (e: EstadoLectura) => void = () => {}): Promise<DocumentoLeido> {
   estado("preparando");
   if (esPdf(file)) return leerPdf(file, estado);
@@ -243,9 +288,26 @@ export async function leerDocumento(file: File, estado: (e: EstadoLectura) => vo
   const original = lienzo(img.width * e, img.height * e);
   original.getContext("2d")!.drawImage(img, 0, 0, original.width, original.height);
   img.close();
-  const recto = enderezar(original);
-  const jpeg = await aJpeg(reducir(recto, LADO_GUARDADO));
   estado(listo ? "leyendo" : "cargando-lector");
-  const r = await ocr(recto);
-  return { cajas: r.cajas, jpeg, ancho: recto.width, alto: recto.height, ms: r.ms, origen: "foto" };
+  let recto = enderezar(original);
+  let r = await ocr(recto);
+  let ms = r.ms;
+  // Foto de lado o del revés (pasa con los tickets largos): se prueba girada y
+  // se queda la que más se lee. Solo cuesta tiempo cuando la primera sale mal.
+  if (legibles(r.cajas) < LEGIBLES_MIN) {
+    estado("leyendo");
+    const giros: (90 | 180 | 270)[] = pareceDeLado(original) ? [90, 270, 180] : [180, 90, 270];
+    for (const g of giros) {
+      const otro = enderezar(girar(original, g));
+      const r2 = await ocr(otro);
+      ms += r2.ms;
+      if (legibles(r2.cajas) > legibles(r.cajas)) {
+        r = r2;
+        recto = otro;
+      }
+      if (legibles(r.cajas) >= LEGIBLES_MIN) break;
+    }
+  }
+  const jpeg = await aJpeg(reducir(recto, LADO_GUARDADO));
+  return { cajas: r.cajas, jpeg, ancho: recto.width, alto: recto.height, ms, origen: "foto" };
 }

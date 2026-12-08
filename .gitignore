@@ -54,3 +54,6 @@ public/images/platos/*.w*.webp
 
 # Vídeos de /brag (no se versionan)
 brag-output*/
+
+# Fotos de albaranes reales para afinar el lector (no se suben: son documentos de proveedores).
+/albaranes/
