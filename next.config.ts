@@ -98,7 +98,10 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
-      { source: "/:path((?!admin).*)", headers: [{ key: "Content-Security-Policy", value: cspPublica }] },
+      // Solo a las páginas: un worker toma la CSP de la respuesta de su propio script
+      // (/_next/static/…), y con la pública el lector de gastos no podía compilar su
+      // WASM («'unsafe-eval' is not an allowed source»). /ocr son modelos y el worker de pdf.js.
+      { source: "/:path((?!admin|_next/|ocr/).*)", headers: [{ key: "Content-Security-Policy", value: cspPublica }] },
       { source: "/admin/:path*", headers: [{ key: "Content-Security-Policy-Report-Only", value: cspAdmin }] },
       { source: "/admin", headers: [{ key: "Content-Security-Policy-Report-Only", value: cspAdmin }] },
       {
