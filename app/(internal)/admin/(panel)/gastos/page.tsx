@@ -17,7 +17,7 @@ const TIPOS: TipoPeriodo[] = ["dia", "semana", "mes"];
  * Control de gastos para el encargado: lo gastado por día, semana y mes, con
  * albaranes leídos por OCR y búsqueda al instante por número o proveedor. Una
  * sola llamada trae el periodo, el anterior y los últimos 12 meses (para la
- * evolución, la bodega y el índice de búsqueda).
+ * evolución y el índice de búsqueda).
  */
 export default async function GastosPage({ searchParams }: { searchParams: Promise<{ p?: string; f?: string; mes?: string; abrir?: string }> }) {
   const q = await searchParams;
@@ -62,7 +62,6 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
     return {
       mes,
       total: delMes.reduce((t, g) => t + g.total_centimos, 0),
-      bebida: delMes.filter((g) => g.categoria === "bebida").reduce((t, g) => t + g.total_centimos, 0),
       docs: delMes.length,
     };
   });
@@ -79,7 +78,6 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
         gastos={todos.filter((g) => enRango(g, p.desde, p.hasta))}
         anterior={{
           total: anteriores.reduce((t, g) => t + g.total_centimos, 0),
-          bebida: anteriores.filter((g) => g.categoria === "bebida").reduce((t, g) => t + g.total_centimos, 0),
           docs: anteriores.length,
           parcial,
         }}

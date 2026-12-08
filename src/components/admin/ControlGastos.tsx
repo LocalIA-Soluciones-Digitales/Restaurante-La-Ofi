@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { CATEGORIAS, ESTADOS, EditorGasto, TIPOS, deGasto, deLectura, vacio, type Borrador, type Gasto, type ProveedorGasto } from "@/components/admin/GastosPanel";
-import { BarrasPrevision, Delta, Sparkline } from "@/components/admin/graficos";
+import { BarrasPrevision, Delta } from "@/components/admin/graficos";
 import { Aviso, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { buscarGastosHistorial } from "@/lib/admin/gastos-actions";
@@ -16,7 +16,6 @@ import { formatCentimos } from "@/lib/format";
 export interface MesGasto {
   mes: string; // AAAA-MM
   total: number;
-  bebida: number;
   docs: number;
 }
 
@@ -40,8 +39,7 @@ const eurosRedondos = (c: number) => `${Math.round(c / 100).toLocaleString("es-E
 
 /**
  * Control de gastos del encargado: cuánto se gasta (día, semana, mes) frente al
- * periodo anterior, en qué y a quién, cuánto se va en bebida (la bodega es dinero
- * parado) y búsqueda al instante de cualquier albarán por número o proveedor.
+ * periodo anterior, en qué y a quién, y búsqueda al instante de cualquier albarán por número o proveedor.
  */
 export function ControlGastos({
   tipo,
@@ -61,7 +59,7 @@ export function ControlGastos({
   hoy: string;
   abrir: string | null;
   gastos: Gasto[];
-  anterior: { total: number; bebida: number; docs: number; parcial: boolean };
+  anterior: { total: number; docs: number; parcial: boolean };
   meses: MesGasto[];
   indice: GastoIndice[];
   indiceDesde: string;
@@ -96,7 +94,6 @@ export function ControlGastos({
   // --- Cifras del periodo -----------------------------------------------------------------
   const total = gastos.reduce((t, g) => t + g.total_centimos, 0);
   const iva = gastos.reduce((t, g) => t + (g.iva_centimos ?? 0), 0);
-  const bebida = gastos.filter((g) => g.categoria === "bebida").reduce((t, g) => t + g.total_centimos, 0);
   const variacion = (a: number, b: number) => (b > 0 ? (a - b) / b : null);
   // Días que ya han pasado (en el periodo en curso, la media no cuenta los que faltan).
   const diasPasados = Math.max(1, p.dias.filter((d) => d <= hoy).length || p.dias.length);
@@ -119,24 +116,17 @@ export function ControlGastos({
   }, [gastos]);
 
   const porProveedor = useMemo(() => {
-    const m = new Map<string, { total: number; n: number; bebida: number }>();
+    const m = new Map<string, { total: number; n: number }>();
     for (const g of gastos) {
-      const x = m.get(g.proveedor) ?? { total: 0, n: 0, bebida: 0 };
-      m.set(g.proveedor, { total: x.total + g.total_centimos, n: x.n + 1, bebida: x.bebida + (g.categoria === "bebida" ? g.total_centimos : 0) });
+      const x = m.get(g.proveedor) ?? { total: 0, n: 0 };
+      m.set(g.proveedor, { total: x.total + g.total_centimos, n: x.n + 1 });
     }
     return [...m.entries()].map(([nombre, v]) => ({ nombre, ...v })).sort((a, b) => b.total - a.total);
   }, [gastos]);
 
-  // Bodega: el mes del periodo frente a la media de los meses anteriores con datos.
-  const mesActual = meses[meses.length - 1];
+  // Media mensual de los meses anteriores con gastos apuntados (línea del gráfico de 12 meses).
   const mesesPrevios = meses.slice(0, -1).filter((m) => m.docs > 0);
-  const mediaBebida = mesesPrevios.length ? mesesPrevios.reduce((t, m) => t + m.bebida, 0) / mesesPrevios.length : null;
   const mediaMensual = mesesPrevios.length ? mesesPrevios.reduce((t, m) => t + m.total, 0) / mesesPrevios.length : undefined;
-  const bebidaAnio = meses.reduce((t, m) => t + m.bebida, 0);
-  // Si el mes va por la mitad, lo que se compara con la media es su proyección.
-  const diasMes = mesActual ? Number(new Date(Date.UTC(Number(mesActual.mes.slice(0, 4)), Number(mesActual.mes.slice(5, 7)), 0)).getUTCDate()) : 0;
-  const diaHoy = mesActual && hoy.startsWith(mesActual.mes) ? Number(hoy.slice(8)) : null;
-  const bebidaProyectada = mesActual && diaHoy !== null && diaHoy < diasMes ? Math.round((mesActual.bebida / diaHoy) * diasMes) : null;
 
   // --- Escanear ---------------------------------------------------------------------------
   const escanear = async (file: File | undefined) => {
@@ -334,23 +324,15 @@ export function ControlGastos({
               <p className="font-display text-4xl tabular-nums tracking-tight sm:text-5xl">{formatCentimos(total)}</p>
               <Delta valor={variacion(total, anterior.total)} invertir sufijo={`${anterior.parcial ? NOMBRE_PERIODO[tipo].parcial : NOMBRE_PERIODO[tipo].anterior} (${eurosRedondos(anterior.total)})`} />
               <p className="text-xs text-carbon-muted dark:text-crema/55">
-                {gastos.length} {gastos.length === 1 ? "documento" : "documentos"} · IVA soportado {formatCentimos(iva)}
                 {proyeccion !== null ? (
                   <>
-                    {" "}
-                    · a este ritmo, <b className="text-carbon dark:text-crema">{eurosRedondos(proyeccion)}</b> al cerrar {tipo === "mes" ? "el mes" : "la semana"}
+                    A este ritmo, <b className="text-carbon dark:text-crema">{eurosRedondos(proyeccion)}</b> al cerrar {tipo === "mes" ? "el mes" : "la semana"}
                   </>
                 ) : null}
               </p>
             </div>
             <Mini label="Media por día" valor={eurosRedondos(mediaDia)} icon="calendar" nota={tipo === "dia" ? "El gasto de hoy" : `${diasPasados} ${diasPasados === 1 ? "día" : "días"} contados`} />
-            <Mini
-              label="Bebida y vino"
-              valor={eurosRedondos(bebida)}
-              icon="wine"
-              nota={total > 0 ? `${Math.round((bebida / total) * 100)} % del gasto` : "Sin compras"}
-              delta={variacion(bebida, anterior.bebida)}
-            />
+            <Mini label="Albaranes y facturas" valor={String(gastos.length)} icon="grid" nota={`IVA soportado ${formatCentimos(iva)}`} />
           </div>
 
           {/* Gasto por día + categorías */}
@@ -401,7 +383,7 @@ export function ControlGastos({
                         </span>
                         <span className="h-2 overflow-hidden rounded-full bg-carbon/[0.06] dark:bg-crema/10">
                           <span
-                            className={`block h-full rounded-full ${c === "bebida" ? "bg-ratan" : "bg-marino dark:bg-neon"}`}
+                            className={`block h-full rounded-full bg-marino dark:bg-neon`}
                             style={{ width: `${total > 0 ? Math.max(2, (v / total) * 100) : 0}%` }}
                           />
                         </span>
@@ -438,7 +420,6 @@ export function ControlGastos({
                           <span className="block truncate text-sm font-semibold">{x.nombre}</span>
                           <span className="block text-xs text-carbon-muted dark:text-crema/55">
                             {x.n} {x.n === 1 ? "documento" : "documentos"}
-                            {x.bebida > 0 ? " · bebida" : ""}
                           </span>
                         </span>
                         <span className="shrink-0 text-sm font-semibold tabular-nums">{eurosRedondos(x.total)}</span>
@@ -453,9 +434,9 @@ export function ControlGastos({
             </section>
           </div>
 
-          {/* Evolución y bodega */}
+          {/* Evolución */}
           <div className="grid gap-5 lg:grid-cols-3 [&>*]:min-w-0">
-            <section className={`${card} p-5 lg:col-span-2`}>
+            <section className={`${card} p-5 lg:col-span-3`}>
               <BarrasPrevision
                 titulo="Últimos 12 meses"
                 formato={eurosRedondos}
@@ -465,11 +446,10 @@ export function ControlGastos({
                 datos={meses.map((m) => ({
                   etiqueta: nombreMesCorto(m.mes),
                   valor: m.total,
-                  detalle: `${fmtFecha(`${m.mes}-01`, { month: "long", year: "numeric" })} · bebida ${eurosRedondos(m.bebida)} · ${m.docs} doc.`,
+                  detalle: `${fmtFecha(`${m.mes}-01`, { month: "long", year: "numeric" })} · ${m.docs} doc.`,
                 }))}
               />
             </section>
-            <Bodega mes={mesActual} proyeccion={bebidaProyectada} media={mediaBebida} anio={bebidaAnio} serie={meses.map((m) => m.bebida)} proveedores={porProveedor.filter((x) => x.bebida > 0).slice(0, 3)} />
           </div>
         </div>
       )}
@@ -530,73 +510,6 @@ function Mini({ label, valor, icon, nota, delta }: { label: string; valor: strin
       {delta !== undefined && delta !== null ? <Delta valor={delta} invertir sufijo="" /> : null}
       {nota ? <p className="text-xs text-carbon-muted dark:text-crema/55">{nota}</p> : null}
     </div>
-  );
-}
-
-/** Lo que se compra de bebida: la bodega es dinero parado hasta que se vende. */
-function Bodega({
-  mes,
-  proyeccion,
-  media,
-  anio,
-  serie,
-  proveedores,
-}: {
-  mes: MesGasto | undefined;
-  proyeccion: number | null;
-  media: number | null;
-  anio: number;
-  serie: number[];
-  proveedores: { nombre: string; bebida: number }[];
-}) {
-  const valor = mes?.bebida ?? 0;
-  const comparado = proyeccion ?? valor;
-  const delta = media ? (comparado - media) / media : null;
-  const alto = delta !== null && delta > 0.1;
-  return (
-    <section className={`${card} flex flex-col gap-3 p-5`}>
-      <h2 className="flex items-center justify-between text-sm font-semibold">
-        Bodega · compras de bebida
-        <span className="grid h-8 w-8 place-items-center rounded-xl bg-ratan/15 text-ratan">
-          <Icon name="wine" className="h-4 w-4" />
-        </span>
-      </h2>
-      <div>
-        <p className="text-xs text-carbon-muted first-letter:uppercase dark:text-crema/55">{mes ? fmtFecha(`${mes.mes}-01`, { month: "long", year: "numeric" }) : ""}</p>
-        <p className="font-display text-3xl tabular-nums tracking-tight">{eurosRedondos(valor)}</p>
-        {proyeccion !== null ? (
-          <p className="mb-1 text-xs text-carbon-muted dark:text-crema/55">
-            A este ritmo, <b className="text-carbon dark:text-crema">{eurosRedondos(proyeccion)}</b> al cerrar el mes
-          </p>
-        ) : null}
-        {media !== null ? <Delta valor={delta} invertir sufijo={`${proyeccion !== null ? "al ritmo de ahora " : ""}vs la media mensual (${eurosRedondos(media)})`} /> : null}
-      </div>
-      <Sparkline valores={serie} etiqueta="Compras de bebida en los últimos 12 meses" />
-      <p className="text-xs text-carbon-muted dark:text-crema/55">
-        {eurosRedondos(anio)} en bebida en los últimos 12 meses.
-      </p>
-      <p
-        className={`rounded-xl px-3 py-2 text-xs font-semibold ${
-          alto ? "bg-terracota-soft text-terracota dark:bg-terracota/25 dark:text-terracota-soft" : "bg-oliva-soft text-oliva dark:bg-oliva/25 dark:text-oliva-soft"
-        }`}
-      >
-        {media === null
-          ? "Cada botella comprada es dinero parado hasta que se vende: con unos meses de albaranes verás aquí si compras por encima de lo normal."
-          : alto
-            ? "Este mes se compra más bebida de lo normal. Antes del próximo pedido, mira lo que ya hay en bodega: es dinero parado."
-            : "Por debajo o en la media: menos dinero parado en botellas."}
-      </p>
-      {proveedores.length ? (
-        <ul className="grid gap-1 border-t border-carbon/10 pt-3 text-sm dark:border-crema/10">
-          {proveedores.map((x) => (
-            <li key={x.nombre} className="flex justify-between gap-2">
-              <span className="truncate">{x.nombre}</span>
-              <span className="shrink-0 tabular-nums">{eurosRedondos(x.bebida)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
   );
 }
 
@@ -662,14 +575,13 @@ function ListaPorDia({ gastos, tipo, onAbrir, onDia }: { gastos: Gasto[]; tipo: 
 }
 
 function FilaGasto({ g, onClick, conFecha = false }: { g: GastoIndice; onClick: () => void; conFecha?: boolean }) {
-  const bebida = g.categoria === "bebida";
   return (
     <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-arena/60 dark:hover:bg-noche-3">
       <span
-        className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${bebida ? "bg-ratan/15 text-ratan" : "bg-marino/[0.08] text-marino dark:bg-neon/15 dark:text-neon"}`}
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-marino/[0.08] text-marino dark:bg-neon/15 dark:text-neon"
         aria-hidden="true"
       >
-        <Icon name={bebida ? "wine" : "receipt"} className="h-5 w-5" />
+        <Icon name="receipt" className="h-5 w-5" />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{g.proveedor}</span>
