@@ -1,7 +1,7 @@
 // Gastos: alta y edición, memoria de proveedores (lo que «aprende» el lector),
 // duplicados, permisos y reversión.
 import { beforeAll, describe, expect, it } from "vitest";
-import { crearBd, revertirHasta, STAFF_LAOFI, STAFF_OTRO, type TestDb } from "./helpers";
+import { crearBd, read, revertirHasta, STAFF_LAOFI, STAFF_OTRO, type TestDb } from "./helpers";
 
 let t: TestDb;
 
@@ -67,6 +67,27 @@ describe("gastos", () => {
     expect(await admin("laofi_admin_gasto_marcas", g.id)).toEqual(marcas);
     const sin = await guardar({ proveedor: "Makro", total_centimos: 100 });
     expect(await admin("laofi_admin_gasto_marcas", sin.id)).toBeNull();
+  });
+
+  it("la semilla de proveedores junta los mal leídos y arregla nombre, CIF y categoría de sus gastos", async () => {
+    await guardar({ proveedor: "KsuaBerri", numero: "APAS/26/1", total_centimos: 1750, categoria: "otros", proveedor_leido: "KsuaBerri" });
+    await guardar({ proveedor: "AsuaBerrr", numero: "APAN/26/2", total_centimos: 2633, categoria: "otros", proveedor_leido: "AsuaBerrr" });
+    await guardar({ proveedor: "EUSKODIS, S.LUL", numero: "A614061336", total_centimos: 55388, categoria: "otros" });
+    const semilla = read("seed/la_ofi_proveedores_gastos.sql");
+    await t.db.exec(semilla);
+    await t.db.exec(semilla); // se puede repetir
+    const provs = await proveedores();
+    const asua = provs.filter((p) => /asua|ksua/i.test(p.nombre));
+    expect(asua).toEqual([expect.objectContaining({ nombre: "AsuaBerri", categoria: "comida", veces: 2 })]);
+    expect(asua[0]!.pistas).toEqual(expect.arrayContaining(["ksuaberri", "asuaberrr"]));
+    expect(provs.find((p) => p.cif === "B48765176")).toMatchObject({ nombre: "Euskodis, S.L.U.", categoria: "bebida" });
+    expect(provs.find((p) => p.nombre === "Enarlax Solutions S.L.")).toMatchObject({ cif: "B95820056", categoria: "limpieza" });
+    const { gastos } = await admin<{ gastos: { proveedor: string; cif: string | null; categoria: string; numero: string }[] }>("laofi_admin_gastos", "2000-01-01", "2100-01-01");
+    expect(gastos.filter((g) => /^APA[SN]/.test(g.numero)).map((g) => [g.proveedor, g.categoria])).toEqual([
+      ["AsuaBerri", "comida"],
+      ["AsuaBerri", "comida"],
+    ]);
+    expect(gastos.find((g) => g.numero === "A614061336")).toMatchObject({ proveedor: "Euskodis, S.L.U.", cif: "B48765176", categoria: "bebida" });
   });
 
   it("exige rol de gestión y aísla a otros negocios", async () => {

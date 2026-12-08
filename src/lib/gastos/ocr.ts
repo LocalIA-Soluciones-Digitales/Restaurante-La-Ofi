@@ -359,7 +359,10 @@ function leerProveedorTexto(filas: string[], esPropio: (t: string) => boolean, f
       .replace(/\s*-?\s*(C\.?I\.?F\.?|N\.?I\.?F\.?)?:?\s*[A-Z]-?\d{7,8}[A-Z0-9]?\s*$/i, "")
       .replace(/[.\s]+$/, (m) => (m.includes(".") ? "." : ""))
       .replace(/\s+/g, " ")
-      .trim();
+      .trim()
+      // La forma de la sociedad, bien escrita aunque el OCR la lea mal («S.LUL», «S.LU.»).
+      .replace(/(^|[\s,])S\.?\s?L\.?\s?U[.A-Z]?\.?$/i, "$1S.L.U.")
+      .replace(/(^|[\s,])S\.?\s?L\.?$/i, "$1S.L.");
   const ajeno = (t: string) => !esPropio(t) && !/^\s*(cliente|nombre|raz[oó]n)\b/i.test(t);
   // La cabecera: hasta la tabla de productos (o las 14 primeras filas).
   const fin = filas.findIndex((l, i) => i > 2 && esCabecera(l));
@@ -752,7 +755,10 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
   const aparece = (s: number) => numsTras.some((n) => Math.abs(n - s) <= 0.02) || texto.some((l) => decimales(l).some((n) => Math.abs(n - s) <= 0.02));
   if (r.iva.length) {
     const conIva = redondear(r.iva.reduce((t, i) => t + i.base + i.cuota, 0));
-    if (aparece(conIva)) r.total = conIva;
+    // El total tal como viene en el papel (Ipardis: base + IVA da 36,41 y el
+    // documento dice 36,42 por cómo redondea cada línea).
+    const visto = [...numsTras, ...texto.flatMap((l) => decimales(l))].filter((n) => Math.abs(n - conIva) <= 0.02);
+    if (visto.length) r.total = visto.find((n) => n !== conIva) ?? conIva;
   }
   if (r.total == null) {
     for (const l of texto) {
