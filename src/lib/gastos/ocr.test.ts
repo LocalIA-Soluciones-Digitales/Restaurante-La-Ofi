@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { aNumero, adivinarCategoria, leerCifs, leerGasto, leerIva, lineaDeNumeros, limpiarNombre, type OcrCaja, type ProveedorMemoria } from "./ocr";
+import {
+  aNumero,
+  adivinarCategoria,
+  cifValido,
+  completarConHistorial,
+  completarIva,
+  leerCifs,
+  leerGasto,
+  leerIva,
+  lineaDeNumeros,
+  limpiarNombre,
+  serieNumero,
+  type GastoLeido,
+  type OcrCaja,
+  type ProveedorMemoria,
+} from "./ocr";
 
 /**
  * Documento simulado: cada renglón se parte en trozos separados por 2+ espacios
@@ -123,5 +138,55 @@ describe("leerGasto", () => {
   it("no toma al restaurante como proveedor", () => {
     const r = leerGasto(doc(["RESTAURANTE LA OFI S.L.", "Pescados Mendiola S.L.", "FACTURA 55", "TOTAL 10,00"]), { propios: PROPIOS });
     expect(r.proveedor).toBe("Pescados Mendiola S.L.");
+  });
+});
+
+describe("reglas aprendidas con albaranes reales", () => {
+  it("comprueba el control de CIF, DNI y NIE", () => {
+    expect(cifValido("B48765242")).toBe(true);
+    expect(cifValido("B48765243")).toBe(false);
+    expect(cifValido("12345678Z")).toBe(true);
+    expect(cifValido("X1234567L")).toBe(true);
+  });
+
+  it("lee el CIF con «ES» delante, el del TicketBAI y la «B» leída como «8»", () => {
+    expect(leerCifs(["CIF: ESB48765242"])).toEqual(["B48765242"]);
+    expect(leerCifs(["CIF 848765242"])).toEqual(["B48765242"]);
+    const r = leerGasto(doc(["CARNES PRUEBA", "TBAI-B48765242-041226-AbCdEf-042", "TOTAL 10,00"]));
+    expect(r).toMatchObject({ cif: "B48765242", fecha: "2026-12-04" });
+  });
+
+  it("deduce el tipo de IVA de la cuenta aunque no lleve «%»", () => {
+    expect(leerIva(["Base IVA  %IVA  Imp.IVA", "449,20  21  94,33", "1.517,19  10  151,72"])).toEqual([
+      { tipo: 21, base: 449.2, cuota: 94.33 },
+      { tipo: 10, base: 1517.19, cuota: 151.72 },
+    ]);
+    expect(leerIva(["Base Imponible:  174.00€", "Impuestos:  6.96€"])).toEqual([{ tipo: 4, base: 174, cuota: 6.96 }]);
+  });
+
+  it("calcula la cuota que no se leyó si con ella cuadra el total", () => {
+    const filas = ["Bases Imp.  %IVA  Cuota IVA", "57,57  10,00  5,76", "21,74  21,00", "TOTAL  89,64"];
+    expect(completarIva(filas, [{ tipo: 10, base: 57.57, cuota: 5.76 }], 89.64)).toEqual([
+      { tipo: 21, base: 21.74, cuota: 4.57 },
+      { tipo: 10, base: 57.57, cuota: 5.76 },
+    ]);
+  });
+
+  it("lee el nº en la casilla bajo su título y la fecha en formato 2026-12-02", () => {
+    const r = leerGasto(doc(["FECHA     ALBARÁN     CLIENTE", "04/12/26  SD 64886    430000501", "TOTAL  10,00"]));
+    expect(r.numero).toBe("SD 64886");
+    expect(leerGasto(doc(["2026-12-02 ALBARAN APAS/26/246447", "TOTAL ALBARAN:  17,50"]))).toMatchObject({ numero: "APAS/26/246447", fecha: "2026-12-02" });
+  });
+
+  it("aprende de lo guardado: la serie del nº y el proveedor por su serie", () => {
+    expect(serieNumero("GA26/10989")).toBe("GA26/");
+    expect(serieNumero("2/10989")).toBeNull();
+    const base = { tipo: "albaran", proveedorLeido: null, proveedorId: null, fecha: null, categoria: null, total: 10, iva: [], lineas: [], texto: [] } as unknown as GastoLeido;
+    const anteriores = [
+      { proveedor: "Envases Prueba S.L.", cif: "B48765242", numero: "GA26/10950", categoria: "otros" },
+      { proveedor: "Embutidos Prueba S.L.", cif: "B12345674", numero: "ALB26-4300", categoria: "comida" },
+    ];
+    expect(completarConHistorial({ ...base, proveedor: "Envases Prueba S.L.", cif: "B48765242", numero: "2/10989" }, anteriores).numero).toBe("GA26/10989");
+    expect(completarConHistorial({ ...base, proveedor: null, cif: null, numero: "ALB26-4359" }, anteriores)).toMatchObject({ proveedor: "Embutidos Prueba S.L.", categoria: "comida" });
   });
 });

@@ -377,9 +377,29 @@ export function proveedorEnMemoria(filas: string[], cifs: string[], memoria: Pro
   const todo = filas.join(" ").toUpperCase().replace(/[\s.-]/g, "");
   const porCifSuelto = memoria.find((p) => p.cif && todo.includes(p.cif));
   if (porCifSuelto) return porCifSuelto;
-  const cabecera = normalizarGasto(filas.slice(0, 14).join(" "));
-  const esta = (k: string) => k.length >= 4 && cabecera.includes(k);
-  return memoria.find((p) => esta(normalizarGasto(p.nombre)) || p.pistas.some(esta)) ?? null;
+  // Sin espacios, signos ni «S.L.» («IPARDIS, S.LU.» es «Ipardis, S.L.U.»), y
+  // con una letra mal leída como mucho en los nombres largos («KsuaBerri»).
+  const clave = (t: string) => normalizarGasto(t).replace(/[^a-z0-9]/g, "").replace(/(slu|sl|sau|sa|scoop)$/, "");
+  const cabecera = filas.slice(0, 14);
+  const textoCabecera = clave(cabecera.join(" "));
+  const trozos = cabecera.flatMap((l) => l.split(/\s{2,}/)).map(clave).filter((t) => t.length >= 6);
+  const esta = (texto: string) => {
+    const k = clave(texto);
+    return k.length >= 4 && (textoCabecera.includes(k) || (k.length >= 6 && trozos.some((t) => distancia(t, k) <= 1)));
+  };
+  return memoria.find((p) => esta(p.nombre) || p.pistas.some(esta)) ?? null;
+}
+
+/** Letras que hay que cambiar, quitar o poner para pasar de una palabra a otra. */
+function distancia(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 1) return 2;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const fila = [i];
+    for (let j = 1; j <= b.length; j++) fila[j] = Math.min(prev[j]! + 1, fila[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = fila;
+  }
+  return prev[b.length]!;
 }
 
 // Categoría por palabras del proveedor o de las líneas, si la memoria no la sabe.
@@ -537,6 +557,28 @@ export function leerIva(filas: string[]): IvaLeido[] {
     }
   }
   return [...r.values()].sort((a, b) => b.tipo - a.tipo);
+}
+
+/**
+ * Un tipo del cuadro de IVA al que el OCR no le leyó la cuota («21,74  21,00» y
+ * nada más): la cuota sale de la base y vale si con ella todo suma el total.
+ */
+export function completarIva(filas: string[], iva: IvaLeido[], total: number): IvaLeido[] {
+  const suma = (l: IvaLeido[]) => redondear(l.reduce((t, i) => t + i.base + i.cuota, 0));
+  if (!iva.length || Math.abs(suma(iva) - total) <= 0.02) return iva;
+  const cuadro = filas.findIndex((l) => /base|imponible/i.test(l) && /i\.?\s?v\.?\s?a|cuota|impuesto/i.test(l));
+  if (cuadro < 0) return iva;
+  for (const l of filas.slice(cuadro + 1, cuadro + 6)) {
+    const nums = decimales(l);
+    for (const t of [21, 10, 4, 5]) {
+      if (iva.some((i) => i.tipo === t) || !nums.some((n) => n === t)) continue;
+      for (const base of nums.filter((n) => n !== t && n > 0)) {
+        const nuevo = { tipo: t, base, cuota: redondear(base * (t / 100)) };
+        if (Math.abs(suma([...iva, nuevo]) - total) <= 0.02) return [...iva, nuevo].sort((a, b) => b.tipo - a.tipo);
+      }
+    }
+  }
+  return iva;
 }
 
 /** El tipo de IVA (21, 10, 4, 5) con el que base y cuota cuadran, o null. */
@@ -699,9 +741,60 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
     const posibles = numsTras.filter((n) => n >= suma - 0.05 && n <= suma * 1.22 + 0.05);
     r.total = posibles.length ? Math.max(...posibles) : null;
   }
+  if (r.total != null) r.iva = completarIva(texto, r.iva, r.total);
+
+  // El nº repetido más abajo («LISTADO ASUNTOS PENDIENTES» / «NOTA» de Iparcoffee):
+  // si difiere en una cifra del de la cabecera, vale el de la tabla, que se lee mejor.
+  const repetido = valorDeEtiqueta(cajas, /^nota\s*:?$/i, (t) => (/^\d{8,}$/.test(t.trim()) ? t.trim() : null));
+  if (repetido && (!r.numero || (r.numero.length === repetido.length && [...r.numero].filter((c, i) => c !== repetido[i]).length === 1))) r.numero = repetido;
 
   r.categoria ??= adivinarCategoria(r.proveedor ?? "") ?? adivinarCategoria(r.lineas.map((l) => l.texto).join(" "));
   return r;
+}
+
+// Aprender de lo ya guardado -----------------------------------------------------------------
+
+export interface GastoAnterior {
+  proveedor: string;
+  cif: string | null;
+  numero: string | null;
+  categoria: string;
+}
+
+/** La serie de un nº de documento: «GA26/» de «GA26/10989», «ALB26-» de «ALB26-4359», «26-00/» de «26-00/12754». */
+export function serieNumero(numero: string | null | undefined): string | null {
+  const n = (numero ?? "").toUpperCase().replace(/\s+/g, "");
+  const m = n.match(/^(.*[-/])\d{3,}$/);
+  if (!m) return null;
+  const serie = m[1]!;
+  return /[A-Z]{2}/.test(serie) || serie.replace(/[^A-Z0-9]/g, "").length >= 3 ? serie : null;
+}
+
+/**
+ * Completa lo leído con los gastos ya guardados (lo que se corrigió a mano):
+ * - si el nº es de una serie que solo usa un proveedor («ALB26-…»), es ese
+ *   proveedor, aunque su nombre y su CIF no se hayan podido leer;
+ * - si al nº le falta la serie de ese proveedor («2/10989» y siempre ha sido
+ *   «GA26/…»), se la pone.
+ */
+export function completarConHistorial(r: GastoLeido, anteriores: GastoAnterior[]): GastoLeido {
+  if (!anteriores.length) return r;
+  const out = { ...r };
+  const serie = serieNumero(out.numero);
+  if (serie && !out.proveedorId && !out.cif) {
+    const deLaSerie = [...new Map(anteriores.filter((a) => serieNumero(a.numero) === serie).map((a) => [normalizarGasto(a.proveedor), a])).values()];
+    if (deLaSerie.length === 1) {
+      const a = deLaSerie[0]!;
+      Object.assign(out, { proveedor: a.proveedor, cif: a.cif, categoria: (a.categoria as CategoriaGasto) ?? out.categoria });
+    }
+  }
+  const mismo = anteriores.filter((a) => (out.cif && a.cif === out.cif) || (out.proveedor && normalizarGasto(a.proveedor) === normalizarGasto(out.proveedor)));
+  const series = [...new Set(mismo.map((a) => serieNumero(a.numero)).filter(Boolean))];
+  const suya = series.length === 1 ? series[0] : null;
+  const cola = out.numero?.toUpperCase().replace(/\s+/g, "").match(/(\d{3,})$/)?.[1];
+  // Solo si lo leído no trae serie propia (un proveedor puede tener varias: «APAS/…» y «APAN/…»).
+  if (suya && cola && serieNumero(out.numero) === null) out.numero = `${suya}${cola}`;
+  return out;
 }
 
 export function sumaLineas(lineas: { importe: number | null }[]): number {

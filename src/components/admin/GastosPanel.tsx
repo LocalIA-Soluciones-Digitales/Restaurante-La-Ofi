@@ -11,7 +11,7 @@ import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
 import type { DocumentoLeido, EstadoLectura } from "@/lib/gastos/documento";
 import { calcularMarcas, type MarcasGasto, type TipoMarca } from "@/lib/gastos/marcas";
-import { leerGasto, sumaLineas, type CategoriaGasto, type GastoLeido, type ProveedorMemoria, type TipoGasto } from "@/lib/gastos/ocr";
+import { completarConHistorial, leerGasto, sumaLineas, type CategoriaGasto, type GastoLeido, type ProveedorMemoria, type TipoGasto } from "@/lib/gastos/ocr";
 
 export interface Gasto {
   id: string;
@@ -182,7 +182,7 @@ export function GastosPanel({
     try {
       const { leerDocumento } = await import("@/lib/gastos/documento");
       const doc = await leerDocumento(file, setLeyendo);
-      const r = leerGasto(doc.cajas, { memoria: proveedores, propios });
+      const r = completarConHistorial(leerGasto(doc.cajas, { memoria: proveedores, propios }), gastos);
       setEditando(deLectura(r, doc));
     } catch (e) {
       setAviso({ tono: "error", texto: e instanceof Error ? `No se ha podido leer: ${e.message}` : "No se ha podido leer el documento." });
@@ -565,7 +565,14 @@ export function EditorGasto({
             <Campo label={<Etiqueta tipo={m("numero")}>Número</Etiqueta>}>
               <input value={b.numero} onChange={(e) => set({ numero: e.target.value })} className={input} />
             </Campo>
-            <Campo label={<Etiqueta tipo={m("fecha")}>Fecha</Etiqueta>} ayuda={fueraDeMes ? `Se apuntará en ${nombreDeMes(b.fecha)}. Cámbiala si el gasto es de otro día.` : undefined}>
+            <Campo label={<Etiqueta tipo={m("fecha")}>Fecha</Etiqueta>} ayuda={
+                b.leido && !b.leido.fecha
+                  ? "No se ha podido leer la fecha: se ha puesto la de hoy. Cámbiala si el albarán es de otro día."
+                  : fueraDeMes
+                    ? `Se apuntará en ${nombreDeMes(b.fecha)}. Cámbiala si el gasto es de otro día.`
+                    : undefined
+              }
+            >
               <input type="date" value={b.fecha} onChange={(e) => set({ fecha: e.target.value })} className={input} />
             </Campo>
             <Campo label="Categoría">

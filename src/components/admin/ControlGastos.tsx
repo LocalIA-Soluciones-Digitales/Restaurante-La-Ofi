@@ -9,7 +9,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { buscarGastosHistorial } from "@/lib/admin/gastos-actions";
 import { buscarEnGastos, moverPeriodo, periodo, type GastoIndice, type TipoPeriodo } from "@/lib/gastos/control";
 import type { EstadoLectura } from "@/lib/gastos/documento";
-import { leerGasto, type CategoriaGasto } from "@/lib/gastos/ocr";
+import { completarConHistorial, leerGasto, type CategoriaGasto } from "@/lib/gastos/ocr";
 import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
 
@@ -136,7 +136,8 @@ export function ControlGastos({
     try {
       const { leerDocumento } = await import("@/lib/gastos/documento");
       const doc = await leerDocumento(file, setLeyendo);
-      setEditando(deLectura(leerGasto(doc.cajas, { memoria: proveedores, propios }), doc));
+      // Con lo ya guardado: la serie del nº de cada proveedor y quién usa cada serie.
+      setEditando(deLectura(completarConHistorial(leerGasto(doc.cajas, { memoria: proveedores, propios }), indice), doc));
     } catch (e) {
       setAviso({ tono: "error", texto: e instanceof Error ? `No se ha podido leer: ${e.message}` : "No se ha podido leer el documento." });
     } finally {
