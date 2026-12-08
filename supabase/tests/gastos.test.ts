@@ -61,6 +61,14 @@ describe("gastos", () => {
     await expect(guardarF({ proveedor: "Makro", total_centimos: 1, agrupa_desde: "2026-10-01" })).rejects.toThrow(/periodo/);
   });
 
+  it("devuelve las marcas de colores de un gasto guardado", async () => {
+    const marcas = { v: 1, m: [["total", 700, 800, 100, 20]] };
+    const g = await guardar({ proveedor: "Makro", total_centimos: 990, ocr_lectura: { tipo: "ticket", marcas } });
+    expect(await admin("laofi_admin_gasto_marcas", g.id)).toEqual(marcas);
+    const sin = await guardar({ proveedor: "Makro", total_centimos: 100 });
+    expect(await admin("laofi_admin_gasto_marcas", sin.id)).toBeNull();
+  });
+
   it("exige rol de gestión y aísla a otros negocios", async () => {
     await t.db.exec(`insert into laofi.staff (user_id, nombre, rol) values ('${STAFF_LAOFI}', 'Dueño', 'admin') on conflict (user_id) do nothing`);
     await expect(

@@ -189,4 +189,22 @@ describe("reglas aprendidas con albaranes reales", () => {
     expect(completarConHistorial({ ...base, proveedor: "Envases Prueba S.L.", cif: "B48765242", numero: "2/10989" }, anteriores).numero).toBe("GA26/10989");
     expect(completarConHistorial({ ...base, proveedor: null, cif: null, numero: "ALB26-4359" }, anteriores)).toMatchObject({ proveedor: "Embutidos Prueba S.L.", categoria: "comida" });
   });
+
+  it("lee el concepto aunque vaya entre el peso y el precio, sin el lote ni los envases", () => {
+    const r = leerGasto(
+      doc([
+        "REFER.  CANT.  PESO      ARTÍCULO                       PRECIO   IMPORTE",
+        "352     6      3,1760    TAJADA DE BACALAO              30,50    96,87",
+        "                         LOTE 14/2648PS",
+        "271     24     24,0000   PALETA IBERICA                 5,95     142,80",
+        "00111   CROQUETA JAMON 60G  1 CARTON  1 CARTON   3,000  10,609  31,83",
+        "TOTAL  271,50",
+      ]),
+    );
+    expect(r.lineas.map((l) => [l.texto, l.cantidad, l.precio, l.importe])).toEqual([
+      ["TAJADA DE BACALAO", 3.176, 30.5, 96.87],
+      ["PALETA IBERICA", 24, 5.95, 142.8],
+      ["CROQUETA JAMON 60G", 3, 10.609, 31.83],
+    ]);
+  });
 });

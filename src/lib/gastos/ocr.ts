@@ -178,9 +178,17 @@ export function lineaDeNumeros(texto: string, nums: number[]): LineaLeida {
     if (nums.length >= 4 && cuadra(a * b * (1 - nums[2]! / 100), importe)) return { texto, cantidad: a, precio: b, importe, estado: "ok" };
     // Algún par cualquiera que cuadre (columnas extra: unidades por caja, IVA…).
     for (let i = 0; i < nums.length - 1; i++)
-      for (let j = i + 1; j < nums.length - 1; j++) if (cuadra(nums[i]! * nums[j]!, importe)) return { texto, cantidad: nums[i]!, precio: nums[j]!, importe, estado: "ok" };
-    const [c, p] = nums.slice(-3) as [number, number];
-    return cuadrarLinea(texto, c, p, importe);
+      for (let j = i + 1; j < nums.length - 1; j++) {
+        if (!cuadra(nums[i]! * nums[j]!, importe)) continue;
+        // La cantidad suele ser la entera («13,12 × 1,00» es 1 a 13,12).
+        const [x, y] = [nums[i]!, nums[j]!];
+        const entero = (v: number) => Number.isInteger(v) && v > 0 && v < 1000;
+        const [cantidad, precio] = entero(y) && !entero(x) ? [y, x] : [x, y];
+        return { texto, cantidad, precio, importe, estado: "ok" };
+      }
+    // Nada cuadra (descuentos en euros, columnas que no se leyeron): la cantidad
+    // es la primera columna y el precio sale de dividir, para revisar.
+    return cuadrarLinea(texto, nums[0]!, nums[1]!, importe);
   }
   if (nums.length === 2) {
     if (nums[0] !== 0 && Math.abs(nums[0]!) < 1000) return cuadrarLinea(texto, nums[0]!, null, importe);
@@ -188,13 +196,22 @@ export function lineaDeNumeros(texto: string, nums: number[]): LineaLeida {
   return { texto, cantidad: null, precio: null, importe, estado: "ok" };
 }
 
-const CABECERA = /(precio|importe|cantidad|unidades|\buds?\.?\b|\bcant\.?\b|kilos|peso|p\.\s?unit|\bneto\b)/i;
-const TITULOS = /(descripci|art[ií]culo|detalle|concepto|\bc[oó]d(igo)?\b|referencia|\bref\.?\b|producto)/i;
-const esCabecera = (t: string) => decimales(t).length === 0 && (CABECERA.test(t) || (t.match(new RegExp(TITULOS.source, "gi"))?.length ?? 0) >= 2);
+const CABECERA = /(precio|importe|cantidad|unidades|\buds?\.?\b|\bcant\.?\b|kilos|peso|p\.\s?unit|\bneto\b|%\s?d\b|\bdtos?\b)/i;
+const TITULOS = /(descripci|art[ií]culo|detalle|concepto|\bc[oó]d(igo)?\b|referencia|\bref\.?\b|producto|\bmaterial\b|denominaci)/i;
+// Títulos de columna: con tres distintos en la fila es la cabecera, aunque con la
+// foto torcida se le haya pegado algún número de la fila de al lado.
+const TITULOS_COLUMNA = /(precio|importe|cantidad|\bcant\b|\buds?\b|unidades|peso|\bdto\b|descuento|\biva\b|descripci|art[ií]culo|concepto)/gi;
+const esCabecera = (t: string) =>
+  (decimales(t).length === 0 && (CABECERA.test(t) || (t.match(new RegExp(TITULOS.source, "gi"))?.length ?? 0) >= 2)) ||
+  new Set(t.toLowerCase().match(TITULOS_COLUMNA)).size >= 3;
 // «IVA» solo como palabra.
-const FIN_TABLA = /(\btotal|\bbase\b|base\s*i|subtotal|\bbruto\b|\bsuma\b|\bi\.?\s?v\.?\s?a\b|recargo|observaciones|conforme|l[ií]quido|entregado|cambio\b|efectivo|tarjeta)/i;
-const FIN_FUERTE = /(\bbruto\b|base\s*imponible|subtotal|\btotal\b)/i;
-const NO_NOMBRE = /(forma de pago|vencimiento|transfer|iban\b|albar[aá]n\s*(n[º°o.]|:)|\balb\.?\s*:|\bpuntos\b|atendido por|le atendi[oó])/i;
+const FIN_TABLA = /(\btotal|\bbase\b|base\s*i|subtotal|\bbruto\b|\bsuma\b|\bi\.?\s?v\.?\s?a\b|recargo|observaciones|conforme|l[ií]quido|entregado|cambio\b|efectivo|tarjeta|n[º°]\s*bultos|peso\s+total)/i;
+const FIN_FUERTE = /(\bbruto\b|base\s*imponible|imponible|subtotal|\btotal\b|suma\s+importes|tot\.\s*albar)/i;
+// Filas que no son el nombre de un producto: lotes, caducidades, ajustes de la línea, datos de pago.
+const NO_NOMBRE =
+  /(forma de pago|vencimiento|transfer|iban\b|albar[aá]n\s*(n[º°o.]|:)|\balb\.?\s*:|\bpuntos\b|atendido por|le atendi[oó]|^\W*(v\s+)?(lote?|lte|lot|dlc|[cg]aduc\w*)\b|cuenta\s*:|gravamen|impuestos|bonifi|subtotal|suma posiciones|pedido\s*n|bultos|^\W*(cajas|unid\.?)\s*:)/i;
+// Unidades y envases que acompañan a la cantidad («1 CARTON», «2 COLIS», «6U», «2UN»).
+const UNIDAD = /^(\d+(u|un|uds?)|uds?|un|uni|unid|kgs?|€|x|carton|colis|piece|boite|barq|caj|bar|est|st|cs|pi|ud|u|c|i|su|fr)$/i;
 
 // "0041 HARINA TRIGO 25KG L2026091" → sin el código ni el lote.
 export function limpiarNombre(texto: string): string {
@@ -204,10 +221,17 @@ export function limpiarNombre(texto: string): string {
     .replace(/[\s(]+$/, "")
     .trim()
     .split(" ");
-  while (tokens.length && /^-?[\d.,'’′]+$/.test(tokens[0]!)) tokens.shift();
-  const corte = tokens.findIndex((t) => /^\d{6,}$/.test(t) || (t.length >= 6 && /[a-z]/i.test(t) && /\d{4,}/.test(t)));
+  // Delante, el código del artículo («14768», «1c», «LEJ2X8», «000BS437»).
+  while (
+    tokens.length > 1 &&
+    (/^-?[\d.,'’′/]+$/.test(tokens[0]!) || /^\d{1,4}[a-z]{1,3}$/i.test(tokens[0]!) || /^\d{3,}[a-z0-9]*$/i.test(tokens[0]!) || /^[a-z]{1,4}\d[a-z0-9]{2,}$/i.test(tokens[0]!))
+  )
+    tokens.shift();
+  if (tokens.length === 1 && /^-?[\d.,'’′/]+$/.test(tokens[0]!)) tokens.shift();
+  // Lo que viene detrás del lote («LOGISTICA Lote: 0400111011 - DLC …») tampoco es el nombre.
+  const corte = tokens.findIndex((t, i) => i > 0 && (/^\d{6,}$/.test(t) || (t.length >= 6 && /[a-z]/i.test(t) && /\d{4,}/.test(t)) || /^(lote?|lte|dlc)[:.]*$/i.test(t)));
   const nombre = corte >= 0 ? tokens.slice(0, corte) : tokens;
-  while (nombre.length && (/^[\d.,'’′]+\/?$/.test(nombre.at(-1)!) || /^(uds?|un|kgs?|€|x)$/i.test(nombre.at(-1)!))) nombre.pop();
+  while (nombre.length > 1 && (/^[\d.,'’′%]+\/?$/.test(nombre.at(-1)!) || UNIDAD.test(nombre.at(-1)!))) nombre.pop();
   return nombre.join(" ").trim();
 }
 
@@ -656,13 +680,14 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
 
   const primero = productos[0];
   if (primero) {
-    // 3) Nombres: lo que hay a la izquierda de la primera columna de números.
-    const xs = productos.map((p) => Math.min(...p.nums.map((n) => n.x))).sort((a, b) => a - b);
-    const colX = xs[Math.floor(xs.length / 2)]!;
+    // 3) Nombres: el texto de la tabla a la izquierda de la columna del importe,
+    // esté donde esté la descripción (Emicar la pone entre el peso y el precio).
+    const xs = productos.map((p) => Math.max(...p.nums.map((n) => n.x))).sort((a, b) => a - b);
+    const colImporte = xs[Math.floor(xs.length / 2)]!;
     const paso = productos.length > 1 ? (productos.at(-1)!.cy - primero.cy) / (productos.length - 1) : primero.h * 1.6;
     const desde = Math.max(yCab, primero.cy - paso * 0.9);
     const hasta = Math.min(yFin, productos.at(-1)!.cy + paso * 0.9);
-    const nombres = agruparFilas(cajas.filter((c) => c.x + c.width / 2 < colX - 4 && c.cy > desde && c.cy < hasta))
+    const nombres = agruparFilas(cajas.filter((c) => c.x + c.width / 2 < colImporte - 4 && !esNumerica(c.text) && c.cy > desde && c.cy < hasta))
       .map((f) => ({ cy: f.cy, crudo: textoFila(f), nombre: limpiarNombre(textoFila(f)) }))
       .filter(
         (f) =>

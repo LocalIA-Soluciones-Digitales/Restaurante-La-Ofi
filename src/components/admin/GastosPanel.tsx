@@ -6,7 +6,7 @@ import { Etiqueta, FotoMarcada } from "@/components/admin/GastoMarcado";
 import { Modal } from "@/components/admin/Modal";
 import { Aviso, Campo, Cifra, aEuros, botonPeligro, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { Icon } from "@/components/ui/Icon";
-import { borrarGasto, documentosEntre, editarProveedorGasto, guardarGasto, subirDocumentoGasto, verDocumentoGasto } from "@/lib/admin/gastos-actions";
+import { borrarGasto, documentosEntre, editarProveedorGasto, guardarGasto, marcasDeGasto, subirDocumentoGasto, verDocumentoGasto } from "@/lib/admin/gastos-actions";
 import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
 import type { DocumentoLeido, EstadoLectura } from "@/lib/gastos/documento";
@@ -460,6 +460,8 @@ export function EditorGasto({
     if (inicial.documento_path) {
       let vivo = true;
       verDocumentoGasto(inicial.documento_path).then((r) => vivo && r.ok && setImagen(r.data));
+      // Los colores de lo que se leyó al escanearlo (si se escaneó).
+      if (inicial.id && !inicial.marcas) marcasDeGasto(inicial.id).then((marcas) => vivo && marcas && setB((x) => ({ ...x, marcas })));
       return () => {
         vivo = false;
       };

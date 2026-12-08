@@ -3,6 +3,7 @@
 import { rpcAdmin } from "@/lib/admin/actions";
 import { obtenerSesionAdmin, supabaseStaff } from "@/lib/admin/session";
 import type { DocGasto } from "@/lib/gastos/conciliar";
+import type { MarcasGasto } from "@/lib/gastos/marcas";
 import { aIndice, buscarEnGastos, normalizar, type GastoIndice } from "@/lib/gastos/control";
 import type { ResultadoAccion } from "@/lib/pedidos/types";
 import { PGLITE_ACTIVO } from "@/lib/supabase/dev-pglite";
@@ -27,6 +28,12 @@ export async function buscarGastosHistorial(consulta: string): Promise<Resultado
   const r = await gastosEntre<{ gastos: GastoIndice[] }>("2000-01-01", "2999-12-31");
   if (!r.ok) return r;
   return { ok: true, data: buscarEnGastos(r.data?.gastos ?? [], consulta, 100).map(aIndice) };
+}
+
+/** Las marcas de colores de un gasto guardado (dónde leyó cada dato en la foto). Sin ellas, null. */
+export async function marcasDeGasto(id: string): Promise<MarcasGasto | null> {
+  const r = await rpcAdmin<MarcasGasto | null>("laofi_admin_gasto_marcas", { p_id: id });
+  return r.ok && r.data && Array.isArray(r.data.m) ? r.data : null;
 }
 
 /** Los documentos de un periodo, en corto: para comprobar una factura de fin de mes con sus albaranes. */
