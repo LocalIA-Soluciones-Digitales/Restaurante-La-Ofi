@@ -56,11 +56,14 @@ async function sesionAdmin(request: NextRequest) {
       },
     },
   });
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims verifica la firma del JWT (ES256) en local con las claves públicas
+  // del proyecto, que se guardan en caché: sin ir a Supabase Auth en cada clic
+  // (getUser sí iba, y era la espera más larga al cambiar de sección). Si el
+  // token ha caducado, lo renueva igual que antes.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
 
-  if (!user && !PUBLICAS_ADMIN.includes(request.nextUrl.pathname)) {
+  if (!user &&!PUBLICAS_ADMIN.includes(request.nextUrl.pathname)) {
     const login = request.nextUrl.clone();
     login.pathname = "/admin/login";
     login.search = `?next=${encodeURIComponent(request.nextUrl.pathname)}`;

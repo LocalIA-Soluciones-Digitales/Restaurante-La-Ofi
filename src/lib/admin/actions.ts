@@ -17,9 +17,10 @@ import { rpcStaff } from "@/lib/supabase/rpc";
 // laofi.exigir_rol en cada RPC); aquí solo se exige sesión y se traducen errores.
 
 async function staff<T>(fn: string, args: Record<string, unknown> = {}): Promise<ResultadoAccion<T>> {
-  const sesion = await obtenerSesionAdmin();
+  // Sesión y datos a la vez, no uno detrás de otro: sin sesión válida la RPC va
+  // como anon y laofi.exigir_rol la rechaza igualmente en Postgres.
+  const [sesion, r] = await Promise.all([obtenerSesionAdmin(), rpcStaff<T>(fn, args)]);
   if (!sesion) return { ok: false, error: "Tu sesión ha caducado. Vuelve a entrar.", codigo: "ERROR" };
-  const r = await rpcStaff<T>(fn, args);
   if (!r) return { ok: false, error: "Supabase no está configurado.", codigo: "NO_ACTIVO" };
   if (r.error) {
     if (/NO_AUTORIZADO/.test(r.error.message)) return { ok: false, error: "Tu rol no permite hacer esto.", codigo: "ERROR" };

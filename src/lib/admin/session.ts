@@ -44,12 +44,14 @@ export const obtenerSesionAdmin = cache(async (): Promise<SesionAdmin | null> =>
   }
   const supabase = await supabaseStaff();
   if (!supabase) return null;
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
+  // getClaims verifica el JWT en local (claves ES256 en caché) en vez de
+  // preguntar a Supabase Auth en cada página: una espera menos por navegación.
+  // El rol sigue saliendo de la base de datos, que vuelve a validar el token.
+  const { data: auth } = await supabase.auth.getClaims();
+  const claims = auth?.claims;
+  if (!claims?.sub) return null;
   const { data } = await supabase.rpc("laofi_admin_yo");
   const yo = data as { rol: Rol | null; nombre: string } | null;
   if (!yo?.rol) return null;
-  return { userId: user.id, email: user.email ?? "", nombre: yo.nombre, rol: yo.rol };
+  return { userId: claims.sub, email: typeof claims.email === "string" ? claims.email : "", nombre: yo.nombre, rol: yo.rol };
 });
