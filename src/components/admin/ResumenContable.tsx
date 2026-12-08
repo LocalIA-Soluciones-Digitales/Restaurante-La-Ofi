@@ -6,6 +6,7 @@ import { CATEGORIAS, type Gasto } from "@/components/admin/GastosPanel";
 import { botonSecundario, card } from "@/components/admin/ui";
 import type { Ventas } from "@/components/admin/VentasPanel";
 import { Icon } from "@/components/ui/Icon";
+import { queCuentan } from "@/lib/gastos/conciliar";
 import type { CategoriaGasto } from "@/lib/gastos/ocr";
 import { formatCentimos } from "@/lib/format";
 
@@ -19,7 +20,9 @@ const nombreDeMes = (mes: string) =>
  * soportado de las facturas y en qué se va el dinero. Importes con IVA, como se
  * cobran y se pagan; el detalle está en las pestañas Ventas y Gastos.
  */
-export function ResumenContable({ mes, ventas, gastos }: { mes: string; ventas: Ventas; gastos: Gasto[] }) {
+export function ResumenContable({ mes, ventas, gastos: todos }: { mes: string; ventas: Ventas; gastos: Gasto[] }) {
+  // Las facturas de fin de mes no suman: ya cuentan sus albaranes.
+  const gastos = queCuentan(todos);
   const router = useRouter();
   const [anio, numMes] = mes.split("-").map(Number) as [number, number];
   const irMes = (delta: number) => {

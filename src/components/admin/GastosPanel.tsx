@@ -6,11 +6,12 @@ import { Etiqueta, FotoMarcada } from "@/components/admin/GastoMarcado";
 import { Modal } from "@/components/admin/Modal";
 import { Aviso, Campo, Cifra, aEuros, botonPeligro, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { Icon } from "@/components/ui/Icon";
-import { borrarGasto, editarProveedorGasto, guardarGasto, subirDocumentoGasto, verDocumentoGasto } from "@/lib/admin/gastos-actions";
+import { borrarGasto, documentosEntre, editarProveedorGasto, guardarGasto, subirDocumentoGasto, verDocumentoGasto } from "@/lib/admin/gastos-actions";
 import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
 import type { DocumentoLeido, EstadoLectura } from "@/lib/gastos/documento";
 import { calcularMarcas, type MarcasGasto, type TipoMarca } from "@/lib/gastos/marcas";
+import { conciliar, juntaAlbaranes, periodoPorDefecto, queCuentan, type DocGasto } from "@/lib/gastos/conciliar";
 import { completarConHistorial, leerGasto, sumaLineas, type CategoriaGasto, type GastoLeido, type ProveedorMemoria, type TipoGasto } from "@/lib/gastos/ocr";
 
 export interface Gasto {
@@ -30,6 +31,9 @@ export interface Gasto {
   metodo_pago: "efectivo" | "tarjeta" | "transferencia" | "domiciliacion" | null;
   notas: string | null;
   documento_path: string | null;
+  /** Factura de fin de mes: el periodo de albaranes que junta (no se suma al gasto). */
+  agrupa_desde?: string | null;
+  agrupa_hasta?: string | null;
 }
 
 export interface ProveedorGasto extends ProveedorMemoria {
@@ -83,6 +87,8 @@ export interface Borrador {
   metodo_pago: Gasto["metodo_pago"] | "";
   notas: string;
   documento_path: string | null;
+  /** Factura de fin de mes: los albaranes que junta. */
+  agrupa: { desde: string; hasta: string } | null;
   // Solo al escanear:
   jpeg?: Blob;
   leido?: GastoLeido;
@@ -103,6 +109,7 @@ export const vacio = (): Borrador => ({
   metodo_pago: "",
   notas: "",
   documento_path: null,
+  agrupa: null,
 });
 
 export const deGasto = (g: Gasto): Borrador => ({
@@ -119,6 +126,7 @@ export const deGasto = (g: Gasto): Borrador => ({
   metodo_pago: g.metodo_pago ?? "",
   notas: g.notas ?? "",
   documento_path: g.documento_path,
+  agrupa: g.agrupa_desde && g.agrupa_hasta ? { desde: g.agrupa_desde, hasta: g.agrupa_hasta } : null,
 });
 
 export const deLectura = (r: GastoLeido, doc: DocumentoLeido): Borrador => ({
@@ -159,11 +167,13 @@ export function GastosPanel({
   const fotoRef = useRef<HTMLInputElement>(null);
   const archivoRef = useRef<HTMLInputElement>(null);
 
-  const total = gastos.reduce((t, g) => t + g.total_centimos, 0);
-  const iva = gastos.reduce((t, g) => t + (g.iva_centimos ?? 0), 0);
+  // Las facturas de fin de mes no suman: ya cuentan sus albaranes.
+  const cuentan = queCuentan(gastos);
+  const total = cuentan.reduce((t, g) => t + g.total_centimos, 0);
+  const iva = cuentan.reduce((t, g) => t + (g.iva_centimos ?? 0), 0);
   const porCategoria = useMemo(() => {
     const m = new Map<CategoriaGasto, number>();
-    for (const g of gastos) m.set(g.categoria, (m.get(g.categoria) ?? 0) + g.total_centimos);
+    for (const g of queCuentan(gastos)) m.set(g.categoria, (m.get(g.categoria) ?? 0) + g.total_centimos);
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [gastos]);
   const lista = filtro ? gastos.filter((g) => g.categoria === filtro) : gastos;
@@ -207,6 +217,7 @@ export function GastosPanel({
         IVA: g.iva_centimos == null ? null : g.iva_centimos / 100,
         Total: g.total_centimos / 100,
         "Forma de pago": g.metodo_pago ? PAGOS[g.metodo_pago] : null,
+        "Junta albaranes": g.agrupa_desde ? `Del ${g.agrupa_desde} al ${g.agrupa_hasta} (no suma)` : null,
         Notas: g.notas,
       })),
     );
@@ -345,6 +356,7 @@ function ListaGastos({ gastos, onEditar }: { gastos: Gasto[]; onEditar: (g: Gast
                 {TIPOS[g.tipo]}
                 {g.numero ? ` nº ${g.numero}` : ""} · {CATEGORIAS[g.categoria]}
                 {g.metodo_pago ? ` · ${PAGOS[g.metodo_pago]}` : ""}
+                {juntaAlbaranes(g) ? " · junta albaranes (no suma)" : ""}
               </span>
             </span>
             {g.documento_path ? <Icon name="eye" className="h-4 w-4 shrink-0 opacity-50" /> : null}
@@ -482,7 +494,8 @@ export function EditorGasto({
       set({ documento_path });
     }
     const { texto, ...lectura } = b.leido ?? { texto: null };
-    const r = await guardarGasto({
+    const agrupa = b.tipo === "factura" ? b.agrupa : null;
+    const r = await guardarGasto<Record<string, unknown>>({
       id: b.id,
       fecha: b.fecha,
       tipo: b.tipo,
@@ -510,10 +523,19 @@ export function EditorGasto({
       proveedor_leido: b.leido?.proveedorLeido ?? null,
       ocr_texto: texto ? texto.join("\n") : null,
       ocr_lectura: b.leido ? { ...lectura, ms: b.ms, marcas: b.marcas ?? null } : null,
+      agrupa_desde: agrupa?.desde ?? null,
+      agrupa_hasta: agrupa?.hasta ?? null,
     });
     setGuardando(false);
     if (!r.ok) return setError(r.error);
-    onGuardado(b.id ? "Gasto actualizado." : "Gasto guardado. El lector ya recuerda a este proveedor.", b.fecha);
+    // Sin la migración de la factura de fin de mes, se guardaría como una factura más (y sumaría dos veces).
+    if (agrupa && r.data && !("agrupa_desde" in r.data)) {
+      return setError("Se ha guardado como factura normal: falta activar las facturas de fin de mes en la base de datos. Avisa a quien lleva la web.");
+    }
+    onGuardado(
+      agrupa ? "Factura de fin de mes guardada. No se suma al gasto: ya cuentan sus albaranes." : b.id ? "Gasto actualizado." : "Gasto guardado. El lector ya recuerda a este proveedor.",
+      b.fecha,
+    );
   };
 
   const eliminar = async () => {
@@ -598,6 +620,8 @@ export function EditorGasto({
               </select>
             </Campo>
           </div>
+
+          {b.tipo === "factura" ? <FacturaMensual b={b} totalC={totalC} onCambio={(agrupa) => set({ agrupa })} /> : null}
 
           <fieldset className="grid gap-2">
             <legend className="text-sm font-semibold">
@@ -685,5 +709,116 @@ export function EditorGasto({
         </div>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Factura de fin de mes: la que junta los albaranes del mes. No se suma al
+ * gasto (ya cuentan sus albaranes) y sirve para comprobar que están todos
+ * apuntados y que el importe coincide.
+ */
+function FacturaMensual({ b, totalC, onCambio }: { b: Borrador; totalC: number | null; onCambio: (agrupa: Borrador["agrupa"]) => void }) {
+  const [docs, setDocs] = useState<DocGasto[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const sugerido = useRef(false);
+  const periodo = b.agrupa ?? periodoPorDefecto(b.fecha);
+
+  // Los documentos del periodo (al cambiar el periodo; y, al leer una factura, para proponerla).
+  useEffect(() => {
+    if (!b.agrupa && (!b.leido || sugerido.current)) return;
+    let vivo = true;
+    documentosEntre(periodo.desde, periodo.hasta).then((r) => {
+      if (!vivo) return;
+      if (!r.ok) return setError(r.error);
+      setDocs(r.data);
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [b.agrupa, b.leido, periodo.desde, periodo.hasta]);
+
+  const c =
+    docs && b.proveedor.trim()
+      ? conciliar({ id: b.id, proveedor: b.proveedor, cif: b.cif || null, total_centimos: totalC ?? 0, agrupa_desde: periodo.desde, agrupa_hasta: periodo.hasta }, docs, b.leido?.texto)
+      : null;
+
+  // Una factura recién leída de un proveedor con varios albaranes en el mes: se propone como factura de fin de mes.
+  useEffect(() => {
+    if (sugerido.current || b.agrupa || !b.leido || !c) return;
+    sugerido.current = true;
+    if (c.albaranes.length >= 2) onCambio(periodo);
+  }, [c, b.agrupa, b.leido, onCambio, periodo]);
+
+  const euros = (n: number) => formatCentimos(Math.abs(n));
+  return (
+    <section className="grid gap-3 rounded-2xl border border-carbon/10 p-4 dark:border-crema/15">
+      <label className="flex items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          checked={!!b.agrupa}
+          onChange={(e) => onCambio(e.target.checked ? periodoPorDefecto(b.fecha) : null)}
+          className="mt-0.5 h-5 w-5 shrink-0 accent-[theme(colors.marino.DEFAULT)]"
+        />
+        <span>
+          <b>Factura de fin de mes</b> que junta albaranes ya apuntados
+          <span className="block text-xs text-carbon-muted dark:text-crema/60">No se vuelve a sumar al gasto: sirve para comprobar que los albaranes están todos y cuadran.</span>
+        </span>
+      </label>
+
+      {b.agrupa ? (
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <Campo label="Albaranes desde">
+              <input type="date" value={b.agrupa.desde} onChange={(e) => e.target.value && onCambio({ ...b.agrupa!, desde: e.target.value })} className={input} />
+            </Campo>
+            <Campo label="hasta">
+              <input type="date" value={b.agrupa.hasta} onChange={(e) => e.target.value && onCambio({ ...b.agrupa!, hasta: e.target.value })} className={input} />
+            </Campo>
+          </div>
+          {error ? <Aviso>{error}</Aviso> : null}
+          {!b.proveedor.trim() ? (
+            <p className="text-sm text-carbon-muted dark:text-crema/60">Pon el proveedor para buscar sus albaranes.</p>
+          ) : !c ? (
+            <p className="text-sm text-carbon-muted dark:text-crema/60">Buscando sus albaranes…</p>
+          ) : (
+            <div className="grid gap-2">
+              <p
+                role="status"
+                className={`rounded-xl px-3 py-2 text-sm font-semibold ${
+                  c.cuadra && !c.sinApuntar.length
+                    ? "bg-oliva-soft text-oliva dark:bg-oliva/25 dark:text-oliva-soft"
+                    : "bg-terracota-soft text-terracota dark:bg-terracota/25 dark:text-terracota-soft"
+                }`}
+              >
+                {!c.albaranes.length
+                  ? "No hay albaranes apuntados de este proveedor en esas fechas."
+                  : c.cuadra
+                    ? `Cuadra: ${c.albaranes.length} albaranes suman ${formatCentimos(c.suma)}.`
+                    : `No cuadra: la factura es ${euros(c.diferencia)} ${c.diferencia > 0 ? "más" : "menos"} que los ${c.albaranes.length} albaranes apuntados (${formatCentimos(c.suma)}).`}
+              </p>
+              {c.sinApuntar.length ? (
+                <p className="text-sm font-semibold text-terracota">En la factura y sin apuntar: {c.sinApuntar.join(", ")}</p>
+              ) : null}
+              {c.albaranes.length ? (
+                <ul className="divide-y divide-carbon/10 rounded-xl bg-arena/60 text-sm dark:divide-crema/10 dark:bg-noche-3">
+                  {c.albaranes.map((a) => (
+                    <li key={a.id} className="flex items-center gap-3 px-3 py-2">
+                      <span className="w-12 shrink-0 tabular-nums text-carbon-muted dark:text-crema/60">
+                        {a.fecha.slice(8, 10)}/{a.fecha.slice(5, 7)}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {a.numero ? `nº ${a.numero}` : "sin número"}
+                        {a.enFactura === false ? <b className="ml-2 text-terracota">no sale en la factura</b> : a.enFactura ? <span className="ml-2 text-oliva">✓ en la factura</span> : null}
+                      </span>
+                      <span className="shrink-0 tabular-nums">{formatCentimos(a.total_centimos)}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          )}
+        </>
+      ) : null}
+    </section>
   );
 }

@@ -4,6 +4,7 @@ import type { Gasto, ProveedorGasto } from "@/components/admin/GastosPanel";
 import { Aviso, Cabecera } from "@/components/admin/ui";
 import { listar } from "@/lib/admin/actions";
 import { gastosEntre } from "@/lib/admin/gastos-actions";
+import { queCuentan } from "@/lib/gastos/conciliar";
 import { aIndice, fechaValida, hoyMadrid, inicioDeMeses, periodo, sumarDias, ultimosMeses, type TipoPeriodo } from "@/lib/gastos/control";
 import type { DatosFiscales } from "@/lib/print/ticket";
 import { datosPropios } from "@/lib/gastos/propios";
@@ -50,15 +51,17 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
   }
 
   const todos = r.data.gastos;
+  // Las facturas de fin de mes no suman: ya cuentan sus albaranes.
+  const cuentan = queCuentan(todos);
   const enRango = (g: Gasto, a: string, b: string) => g.fecha >= a && g.fecha <= b;
   // Con el periodo a medias (esta semana, este mes), se compara con el mismo
   // tramo del anterior: del 1 al 8 de noviembre frente al 1 al 8 de diciembre.
   const pasados = p.dias.filter((d) => d <= hoy).length;
   const parcial = tipo !== "dia" && pasados > 0 && pasados < p.dias.length;
   const antHasta = parcial ? [sumarDias(p.anterior.desde, pasados - 1), p.anterior.hasta].sort()[0]! : p.anterior.hasta;
-  const anteriores = todos.filter((g) => enRango(g, p.anterior.desde, antHasta));
+  const anteriores = cuentan.filter((g) => enRango(g, p.anterior.desde, antHasta));
   const meses: MesGasto[] = ultimosMeses(p.hasta, 12).map((mes) => {
-    const delMes = todos.filter((g) => g.fecha.startsWith(mes));
+    const delMes = cuentan.filter((g) => g.fecha.startsWith(mes));
     return {
       mes,
       total: delMes.reduce((t, g) => t + g.total_centimos, 0),

@@ -2,6 +2,7 @@
 
 import { rpcAdmin } from "@/lib/admin/actions";
 import { obtenerSesionAdmin, supabaseStaff } from "@/lib/admin/session";
+import type { DocGasto } from "@/lib/gastos/conciliar";
 import { aIndice, buscarEnGastos, normalizar, type GastoIndice } from "@/lib/gastos/control";
 import type { ResultadoAccion } from "@/lib/pedidos/types";
 import { PGLITE_ACTIVO } from "@/lib/supabase/dev-pglite";
@@ -26,6 +27,26 @@ export async function buscarGastosHistorial(consulta: string): Promise<Resultado
   const r = await gastosEntre<{ gastos: GastoIndice[] }>("2000-01-01", "2999-12-31");
   if (!r.ok) return r;
   return { ok: true, data: buscarEnGastos(r.data?.gastos ?? [], consulta, 100).map(aIndice) };
+}
+
+/** Los documentos de un periodo, en corto: para comprobar una factura de fin de mes con sus albaranes. */
+export async function documentosEntre(desde: string, hasta: string): Promise<ResultadoAccion<DocGasto[]>> {
+  const r = await gastosEntre<{ gastos: DocGasto[] }>(desde, hasta);
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: (r.data?.gastos ?? []).map((g) => ({
+      id: g.id,
+      fecha: g.fecha,
+      tipo: g.tipo,
+      proveedor: g.proveedor,
+      cif: g.cif,
+      numero: g.numero,
+      total_centimos: g.total_centimos,
+      agrupa_desde: g.agrupa_desde ?? null,
+      agrupa_hasta: g.agrupa_hasta ?? null,
+    })),
+  };
 }
 
 export async function guardarGasto<T>(gasto: Record<string, unknown>) {

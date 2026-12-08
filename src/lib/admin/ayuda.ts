@@ -86,6 +86,7 @@ export const AYUDA: Record<string, AyudaSeccion> = {
     ],
     consejos: [
       "Toca una categoría para ver solo sus albaranes, o un proveedor para ver todos los suyos.",
+      "La factura de fin de mes que junta los albaranes: apúntala como «Factura» y marca «Factura de fin de mes». No se suma otra vez al gasto y dice si cuadra con los albaranes apuntados o cuáles faltan.",
       "El buscador mira los últimos 12 meses; «Buscar también en años anteriores» mira todo.",
       "En el ordenador, la tecla «/» lleva directa al buscador.",
     ],

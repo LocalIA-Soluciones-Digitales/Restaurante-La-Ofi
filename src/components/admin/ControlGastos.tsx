@@ -7,6 +7,7 @@ import { BarrasPrevision, Delta } from "@/components/admin/graficos";
 import { Aviso, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { buscarGastosHistorial } from "@/lib/admin/gastos-actions";
+import { conciliar, juntaAlbaranes, queCuentan, type Conciliacion, type DocGasto } from "@/lib/gastos/conciliar";
 import { buscarEnGastos, moverPeriodo, periodo, type GastoIndice, type TipoPeriodo } from "@/lib/gastos/control";
 import type { EstadoLectura } from "@/lib/gastos/documento";
 import { completarConHistorial, leerGasto, type CategoriaGasto } from "@/lib/gastos/ocr";
@@ -92,8 +93,19 @@ export function ControlGastos({
   }, [abrir, gastos]);
 
   // --- Cifras del periodo -----------------------------------------------------------------
-  const total = gastos.reduce((t, g) => t + g.total_centimos, 0);
-  const iva = gastos.reduce((t, g) => t + (g.iva_centimos ?? 0), 0);
+  // Las facturas de fin de mes no suman (ya cuentan sus albaranes): se comprueban con ellos.
+  const cuentan = useMemo(() => queCuentan(gastos), [gastos]);
+  const estados = useMemo(
+    () =>
+      new Map(
+        gastos
+          .filter((g) => g.agrupa_desde && g.agrupa_hasta)
+          .map((f) => [f.id, conciliar({ ...f, agrupa_desde: f.agrupa_desde!, agrupa_hasta: f.agrupa_hasta! }, indice as DocGasto[])] as const),
+      ),
+    [gastos, indice],
+  );
+  const total = cuentan.reduce((t, g) => t + g.total_centimos, 0);
+  const iva = cuentan.reduce((t, g) => t + (g.iva_centimos ?? 0), 0);
   const variacion = (a: number, b: number) => (b > 0 ? (a - b) / b : null);
   // Días que ya han pasado (en el periodo en curso, la media no cuenta los que faltan).
   const diasPasados = Math.max(1, p.dias.filter((d) => d <= hoy).length || p.dias.length);
@@ -102,27 +114,27 @@ export function ControlGastos({
 
   const porDia = useMemo(() => {
     const m = new Map<string, { total: number; n: number }>();
-    for (const g of gastos) {
+    for (const g of cuentan) {
       const x = m.get(g.fecha) ?? { total: 0, n: 0 };
       m.set(g.fecha, { total: x.total + g.total_centimos, n: x.n + 1 });
     }
     return m;
-  }, [gastos]);
+  }, [cuentan]);
 
   const porCategoria = useMemo(() => {
     const m = new Map<CategoriaGasto, number>();
-    for (const g of gastos) m.set(g.categoria, (m.get(g.categoria) ?? 0) + g.total_centimos);
+    for (const g of cuentan) m.set(g.categoria, (m.get(g.categoria) ?? 0) + g.total_centimos);
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  }, [gastos]);
+  }, [cuentan]);
 
   const porProveedor = useMemo(() => {
     const m = new Map<string, { total: number; n: number }>();
-    for (const g of gastos) {
+    for (const g of cuentan) {
       const x = m.get(g.proveedor) ?? { total: 0, n: 0 };
       m.set(g.proveedor, { total: x.total + g.total_centimos, n: x.n + 1 });
     }
     return [...m.entries()].map(([nombre, v]) => ({ nombre, ...v })).sort((a, b) => b.total - a.total);
-  }, [gastos]);
+  }, [cuentan]);
 
   // Media mensual de los meses anteriores con gastos apuntados (línea del gráfico de 12 meses).
   const mesesPrevios = meses.slice(0, -1).filter((m) => m.docs > 0);
@@ -333,7 +345,7 @@ export function ControlGastos({
               </p>
             </div>
             <Mini label="Media por día" valor={eurosRedondos(mediaDia)} icon="calendar" nota={tipo === "dia" ? "El gasto de hoy" : `${diasPasados} ${diasPasados === 1 ? "día" : "días"} contados`} />
-            <Mini label="Albaranes y facturas" valor={String(gastos.length)} icon="grid" nota={`IVA soportado ${formatCentimos(iva)}`} />
+            <Mini label="Albaranes y facturas" valor={String(cuentan.length)} icon="grid" nota={`IVA soportado ${formatCentimos(iva)}`} />
           </div>
 
           {/* Gasto por día + categorías */}
@@ -407,7 +419,7 @@ export function ControlGastos({
                 </span>
                 <span className="text-xs font-normal text-carbon-muted dark:text-crema/55">Toca uno para verlo o corregirlo</span>
               </h2>
-              <ListaPorDia gastos={lista} tipo={tipo} onAbrir={(g) => setEditando(deGasto(g))} onDia={(d) => ir("dia", d)} />
+              <ListaPorDia gastos={lista} tipo={tipo} estados={estados} onAbrir={(g) => setEditando(deGasto(g))} onDia={(d) => ir("dia", d)} />
             </section>
             <section className={`${card} self-start p-5`}>
               <h2 className="mb-3 text-sm font-semibold">A quién se paga</h2>
@@ -514,7 +526,19 @@ function Mini({ label, valor, icon, nota, delta }: { label: string; valor: strin
   );
 }
 
-function ListaPorDia({ gastos, tipo, onAbrir, onDia }: { gastos: Gasto[]; tipo: TipoPeriodo; onAbrir: (g: Gasto) => void; onDia: (d: string) => void }) {
+function ListaPorDia({
+  gastos,
+  tipo,
+  estados,
+  onAbrir,
+  onDia,
+}: {
+  gastos: Gasto[];
+  tipo: TipoPeriodo;
+  estados: Map<string, Conciliacion>;
+  onAbrir: (g: Gasto) => void;
+  onDia: (d: string) => void;
+}) {
   const [todos, setTodos] = useState(false);
   const dias = useMemo(() => {
     const m = new Map<string, Gasto[]>();
@@ -555,12 +579,12 @@ function ListaPorDia({ gastos, tipo, onAbrir, onDia }: { gastos: Gasto[]; tipo: 
                 {fmtFecha(dia, { weekday: "long", day: "numeric", month: "long" })}
               </button>
             )}
-            <span className="text-sm font-semibold tabular-nums">{formatCentimos(gs.reduce((t, g) => t + g.total_centimos, 0))}</span>
+            <span className="text-sm font-semibold tabular-nums">{formatCentimos(queCuentan(gs).reduce((t, g) => t + g.total_centimos, 0))}</span>
           </div>
           <ul className="divide-y divide-carbon/[0.06] dark:divide-crema/10">
             {gs.map((g) => (
               <li key={g.id}>
-                <FilaGasto g={g} onClick={() => onAbrir(g)} />
+                <FilaGasto g={g} conciliacion={estados.get(g.id)} onClick={() => onAbrir(g)} />
               </li>
             ))}
           </ul>
@@ -575,7 +599,8 @@ function ListaPorDia({ gastos, tipo, onAbrir, onDia }: { gastos: Gasto[]; tipo: 
   );
 }
 
-function FilaGasto({ g, onClick, conFecha = false }: { g: GastoIndice; onClick: () => void; conFecha?: boolean }) {
+function FilaGasto({ g, onClick, conFecha = false, conciliacion }: { g: GastoIndice; onClick: () => void; conFecha?: boolean; conciliacion?: Conciliacion }) {
+  const junta = juntaAlbaranes(g);
   return (
     <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-arena/60 dark:hover:bg-noche-3">
       <span
@@ -598,11 +623,20 @@ function FilaGasto({ g, onClick, conFecha = false }: { g: GastoIndice; onClick: 
             " sin número"
           )}
           {" · "}
-          {CATEGORIAS[g.categoria as CategoriaGasto] ?? g.categoria}
+          {junta ? "de fin de mes, no suma" : (CATEGORIAS[g.categoria as CategoriaGasto] ?? g.categoria)}
         </span>
+        {conciliacion ? (
+          <span className={`mt-0.5 block text-xs font-semibold ${conciliacion.cuadra && !conciliacion.sinApuntar.length ? "text-oliva dark:text-oliva-soft" : "text-terracota"}`}>
+            {conciliacion.cuadra && !conciliacion.sinApuntar.length
+              ? `✓ Cuadra con ${conciliacion.albaranes.length} albaranes`
+              : !conciliacion.albaranes.length
+                ? "Sin albaranes apuntados en su periodo"
+                : `No cuadra: ${conciliacion.diferencia > 0 ? "la factura cobra" : "faltan"} ${formatCentimos(Math.abs(conciliacion.diferencia))} ${conciliacion.diferencia > 0 ? "de más" : "en la factura"}`}
+          </span>
+        ) : null}
       </span>
       {g.documento_path ? <Icon name="eye" className="hidden h-4 w-4 shrink-0 opacity-40 sm:block" /> : null}
-      <span className={`shrink-0 font-display text-lg tabular-nums ${g.total_centimos < 0 ? "text-oliva" : ""}`}>{formatCentimos(g.total_centimos)}</span>
+      <span className={`shrink-0 font-display text-lg tabular-nums ${junta ? "text-carbon-muted line-through decoration-1 dark:text-crema/50" : g.total_centimos < 0 ? "text-oliva" : ""}`}>{formatCentimos(g.total_centimos)}</span>
     </button>
   );
 }

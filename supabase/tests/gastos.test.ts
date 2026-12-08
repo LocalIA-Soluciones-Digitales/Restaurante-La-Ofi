@@ -48,6 +48,19 @@ describe("gastos", () => {
     expect(await admin<string>("laofi_admin_borrar_gasto", g.id)).toBe("2026/x.jpg");
   });
 
+  it("guarda la factura de fin de mes con el periodo que junta (y lo quita al editarla)", async () => {
+    const guardarF = (p: Record<string, unknown>) =>
+      admin<{ id: string; agrupa_desde: string | null; agrupa_hasta: string | null }>("laofi_admin_guardar_gasto", JSON.stringify(p));
+    const f = await guardarF({ tipo: "factura", proveedor: "Makro", cif: "A28647451", numero: "F-2026/11", total_centimos: 12600, agrupa_desde: "2026-10-01", agrupa_hasta: "2026-10-31" });
+    expect(f).toMatchObject({ agrupa_desde: "2026-10-01", agrupa_hasta: "2026-10-31" });
+    expect(await guardarF({ id: f.id, tipo: "factura", proveedor: "Makro", cif: "A28647451", numero: "F-2026/11", total_centimos: 12600 })).toMatchObject({
+      agrupa_desde: null,
+      agrupa_hasta: null,
+    });
+    await expect(guardarF({ proveedor: "Makro", total_centimos: 1, agrupa_desde: "2026-10-31", agrupa_hasta: "2026-10-01" })).rejects.toThrow(/periodo/);
+    await expect(guardarF({ proveedor: "Makro", total_centimos: 1, agrupa_desde: "2026-10-01" })).rejects.toThrow(/periodo/);
+  });
+
   it("exige rol de gestión y aísla a otros negocios", async () => {
     await t.db.exec(`insert into laofi.staff (user_id, nombre, rol) values ('${STAFF_LAOFI}', 'Dueño', 'admin') on conflict (user_id) do nothing`);
     await expect(

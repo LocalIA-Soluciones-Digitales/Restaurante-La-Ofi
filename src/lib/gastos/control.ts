@@ -104,6 +104,8 @@ export interface GastoIndice {
   categoria: string;
   total_centimos: number;
   documento_path?: string | null;
+  agrupa_desde?: string | null;
+  agrupa_hasta?: string | null;
 }
 
 /** Sin acentos, en minúsculas y con los espacios colapsados (como laofi.norm_gasto). */
@@ -157,5 +159,7 @@ export function aIndice(g: GastoIndice): GastoIndice {
     categoria: g.categoria,
     total_centimos: g.total_centimos,
     documento_path: g.documento_path ?? null,
+    agrupa_desde: g.agrupa_desde ?? null,
+    agrupa_hasta: g.agrupa_hasta ?? null,
   };
 }

@@ -741,6 +741,8 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
     const posibles = numsTras.filter((n) => n >= suma - 0.05 && n <= suma * 1.22 + 0.05);
     r.total = posibles.length ? Math.max(...posibles) : null;
   }
+  // Sin total ni IVA (Lavandería Condor solo pone el importe de cada línea): la suma de las líneas.
+  if (r.total == null && suma > 0 && !r.iva.length) r.total = suma;
   if (r.total != null) r.iva = completarIva(texto, r.iva, r.total);
 
   // El nº repetido más abajo («LISTADO ASUNTOS PENDIENTES» / «NOTA» de Iparcoffee):
