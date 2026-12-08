@@ -5,11 +5,13 @@ import {
   cifValido,
   completarConHistorial,
   completarIva,
+  emparejarEnOrden,
   leerCifs,
   leerGasto,
   leerIva,
   lineaDeNumeros,
   limpiarNombre,
+  resolverLinea,
   serieNumero,
   type GastoLeido,
   type OcrCaja,
@@ -206,5 +208,24 @@ describe("reglas aprendidas con albaranes reales", () => {
       ["PALETA IBERICA", 24, 5.95, 142.8],
       ["CROQUETA JAMON 60G", 3, 10.609, 31.83],
     ]);
+  });
+
+  it("cuadra las líneas con descuento, con la cantidad suelta o con el IVA dentro", () => {
+    const l = (nums: number[], enteros: number[] = []) => {
+      const r = resolverLinea("x", nums, enteros);
+      return r && [r.cantidad, r.precio, r.importe];
+    };
+    expect(l([10, 33.54, -0.1, 334.4])).toEqual([10, 33.54, 334.4]); // descuento por unidad
+    expect(l([10, 2.49, 0.75, 14.19], [6])).toEqual([6, 2.49, 14.19]); // descuento en euros, cantidad «6U»
+    expect(l([12, 25, 285], [5])).toEqual([12, 25, 285]); // 5 % de descuento
+    expect(l([9.95, 39.8])).toEqual([4, 9.95, 39.8]); // cantidad que no se leyó
+    expect(l([2.9, 180.96], [60])).toEqual([60, 2.9, 174]); // importe con el 4 % de IVA dentro
+    expect(l([7.3, 12.1])).toBeNull();
+  });
+
+  it("empareja nombres y filas en orden aunque la hoja esté torcida o falte un nombre", () => {
+    // Los números salen un renglón por encima de su nombre y el segundo nombre no se leyó.
+    expect(emparejarEnOrden([130, 190, 220, 250], [100, 130, 160, 190, 220], 30)).toEqual([0, -1, 1, 2, 3]);
+    expect(emparejarEnOrden([100, 130], [100, 130], 30)).toEqual([0, 1]);
   });
 });

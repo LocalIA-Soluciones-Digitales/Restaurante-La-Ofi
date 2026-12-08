@@ -46,8 +46,8 @@ describe("calcularMarcas", () => {
     expect(r.numero).toBeGreaterThanOrEqual(1);
     expect(r.importe).toBe(3);
     expect(r.cantidad).toBe(3);
-    // La membrana lleva un 5 % de descuento: el precio neto (23,75) no está escrito.
-    expect(r.precio).toBe(2);
+    // La membrana lleva un 5 % de descuento: su precio es el escrito (25,00), no el neto.
+    expect(r.precio).toBe(3);
     expect(r.producto).toBeGreaterThanOrEqual(3);
     expect(r.iva).toBe(2);
     expect(r.total).toBe(1);

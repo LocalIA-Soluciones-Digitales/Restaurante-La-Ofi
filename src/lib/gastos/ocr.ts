@@ -139,7 +139,8 @@ const decimales = (texto: string) => [...texto.matchAll(new RegExp(NUM, "g"))].m
 
 // Trozo que solo contiene números (y quizá «€», «%» o el código de IVA).
 function esNumerica(texto: string): boolean {
-  const t = texto.replace(/\s*(€|eur|%|[a-c])\s*$/i, "").trim();
+  // «01022029 * 14,920»: la impresora de agujas separa el lote del precio con un asterisco.
+  const t = texto.replace(/\s*(€|eur|%|[a-c])\s*$/i, "").replace(/\s[*±]\s/g, " ").trim();
   return /^(-?\d[\d.,'’′]*\s*)+$/.test(t) && decimales(t).length > 0;
 }
 
@@ -170,6 +171,92 @@ export function cuadrarLinea(texto: string, cantidad: number | null, precio: num
  * cantidad × precio = importe con los dos primeros y el último («2 6,50 13,00»),
  * con descuento en % entre medias («10 1,20 5,00 11,40») y, si no, los tres últimos.
  */
+/**
+ * Una línea que cuadra con los números de su fila y las cantidades enteras
+ * sueltas («6U», «1 BAR»): cantidad × precio = importe, también con descuento
+ * (por unidad, en euros o en %) o con el IVA dentro del importe. null si nada cuadra.
+ */
+export function resolverLinea(texto: string, nums: number[], enteros: number[] = []): LineaLeida | null {
+  if (!nums.length) return null;
+  const directa = lineaDeNumeros(texto, nums);
+  if (directa.estado === "ok" && directa.cantidad != null) return directa;
+  const importe = nums.at(-1)!;
+  const resto = nums.slice(0, -1);
+  const cantidades = [...resto.map((v, i) => ({ v, i })), ...enteros.map((v) => ({ v, i: -1 }))].filter((q) => q.v > 0);
+  const ok = (cantidad: number, precio: number, imp = importe): LineaLeida => ({ texto, cantidad, precio, importe: imp, estado: "ok" });
+  // Una cantidad entera suelta por el precio.
+  for (const q of cantidades) if (q.i < 0) for (const p of resto) if (p > 0 && cuadra(q.v * p, importe)) return ok(q.v, p);
+  // Con descuento: por unidad (Iparcoffee, Albe), en euros sobre la línea (Zubillaga) o en %.
+  for (const q of cantidades) {
+    for (const [j, p] of resto.entries()) {
+      if (j === q.i || p <= 0) continue;
+      // El descuento puede venir con decimales (en euros) o entero («5» de un 5 %).
+      for (const [k, d0] of [...resto.entries(), ...enteros.map((e) => [-2, e] as const)]) {
+        if (k === j || (k >= 0 && k === q.i) || d0 === 0 || (k === -2 && d0 === q.v)) continue;
+        const d = Math.abs(d0);
+        if (d < p && cuadra(q.v * (p - d), importe)) return ok(q.v, p);
+        if (d < q.v * p && cuadra(q.v * p - d, importe)) return ok(q.v, p);
+        if (d < 100 && cuadra(q.v * p * (1 - d / 100), importe)) return ok(q.v, p);
+      }
+    }
+  }
+  // La cantidad no se leyó, pero importe ÷ precio da justo un entero (39,80 ÷ 9,95 = 4).
+  for (const p of resto) {
+    if (p <= 0 || p >= importe) continue;
+    const q = Math.round(importe / p);
+    if (q >= 2 && q < 1000 && cuadra(q * p, importe) && Math.abs(q * p - importe) <= 0.011) return ok(q, p);
+  }
+  // El importe de la línea con el IVA dentro (Avícola: 60 × 2,90 = 174 + 4 % = 180,96).
+  for (const q of cantidades)
+    for (const [j, p] of resto.entries())
+      if (j !== q.i && p > 0) for (const t of [4, 10, 21]) if (cuadra(q.v * p * (1 + t / 100), importe)) return ok(q.v, p, redondear(q.v * p));
+  return null;
+}
+
+/**
+ * Empareja en orden los nombres (por su altura) con las filas de números: para
+ * cada fila, el índice de su nombre o -1. Prueba varios desfases de la hoja
+ * (de un renglón arriba a uno abajo) y se queda con el que mejor encaja,
+ * pudiendo saltarse nombres o filas sueltos (alineación de menor coste).
+ */
+export function emparejarEnOrden(nombres: number[], filas: number[], paso: number): number[] {
+  const [n, m] = [nombres.length, filas.length];
+  if (!n || !m) return filas.map(() => -1);
+  const SALTO = 0.75;
+  let mejor: { coste: number; pareja: number[] } | null = null;
+  for (const desfase of [0, 0.5, -0.5, 1, -1]) {
+    const d = desfase * paso;
+    const coste = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(Infinity));
+    const paso_ = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+    coste[0]![0] = 0;
+    for (let i = 0; i <= n; i++) {
+      for (let j = 0; j <= m; j++) {
+        const c = coste[i]![j]!;
+        if (c === Infinity) continue;
+        if (i < n && c + SALTO < coste[i + 1]![j]!) [coste[i + 1]![j], paso_[i + 1]![j]] = [c + SALTO, 1];
+        if (j < m && c + SALTO < coste[i]![j + 1]!) [coste[i]![j + 1], paso_[i]![j + 1]] = [c + SALTO, 2];
+        if (i < n && j < m) {
+          const dist = Math.abs(nombres[i]! - filas[j]! - d) / Math.max(1, paso);
+          if (dist <= 0.9 && c + dist < coste[i + 1]![j + 1]!) [coste[i + 1]![j + 1], paso_[i + 1]![j + 1]] = [c + dist, 3];
+        }
+      }
+    }
+    // Un poco de preferencia por la hoja recta.
+    const total = coste[n]![m]! + Math.abs(desfase) * 0.15;
+    if (!mejor || total < mejor.coste - 1e-9) {
+      const pareja = filas.map(() => -1);
+      for (let i = n, j = m; i > 0 || j > 0; ) {
+        const t = paso_[i]![j]!;
+        if (t === 3) pareja[--j] = --i;
+        else if (t === 1) i--;
+        else j--;
+      }
+      mejor = { coste: total, pareja };
+    }
+  }
+  return mejor!.pareja;
+}
+
 export function lineaDeNumeros(texto: string, nums: number[]): LineaLeida {
   const importe = nums.at(-1)!;
   if (nums.length >= 3) {
@@ -209,7 +296,7 @@ const FIN_TABLA = /(\btotal|\bbase\b|base\s*i|subtotal|\bbruto\b|\bsuma\b|\bi\.?
 const FIN_FUERTE = /(\bbruto\b|base\s*imponible|imponible|subtotal|\btotal\b|suma\s+importes|tot\.\s*albar)/i;
 // Filas que no son el nombre de un producto: lotes, caducidades, ajustes de la línea, datos de pago.
 const NO_NOMBRE =
-  /(forma de pago|vencimiento|transfer|iban\b|albar[aá]n\s*(n[º°o.]|:)|\balb\.?\s*:|\bpuntos\b|atendido por|le atendi[oó]|^\W*(v\s+)?(lote?|lte|lot|dlc|[cg]aduc\w*)\b|cuenta\s*:|gravamen|impuestos|bonifi|subtotal|suma posiciones|pedido\s*n|bultos|^\W*(cajas|unid\.?)\s*:)/i;
+  /(forma de pago|vencimiento|transfer|iban\b|albar[aá]n\s*(n[º°o.]|:)|\balb\.?\s*:|\bpuntos\b|atendido por|le atendi[oó]|^\W*(v\s+)?(lote?|lte|lot|dlc|[cg]aduc\w*)\b|cuenta\s*:|gravamen|impuestos|bonifi|subtotal|suma posiciones|pedido\s*n|bultos|^\W*(cajas|unid\.?)\s*:|^\W*(mercanc[ií]a|promoci[oó]n)\b)/i;
 // Unidades y envases que acompañan a la cantidad («1 CARTON», «2 COLIS», «6U», «2UN»).
 const UNIDAD = /^(\d+(u|un|uds?)|uds?|un|uni|unid|kgs?|€|x|carton|colis|piece|boite|barq|caj|bar|est|st|cs|pi|ud|u|c|i|su|fr)$/i;
 
@@ -664,19 +751,85 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
   // 1) Filas de números de producto, por debajo de la cabecera de la tabla.
   const iCab = filas.findIndex((f) => esCabecera(textoFila(f)));
   const yCab = iCab >= 0 ? filas[iCab]!.cy : -Infinity;
-  const numericas = cajas.filter((c) => c.cy > yCab && esNumerica(c.text));
-  const candidatas = agruparFilas(numericas)
-    .map((f) => {
-      const nums = f.cajas.flatMap((c) => decimales(c.text.replace(/\s*(€|eur|%|[a-c])\s*$/i, "")).map((n) => ({ n, x: c.x })));
-      return { cy: f.cy, h: f.h, nums, filaTexto: textoFila(f) };
-    })
-    .filter((f) => f.nums.length >= 1 && f.nums.some((x) => x.n !== 0));
+  // También los números pegados a la fila de títulos (con la foto torcida, los del
+  // primer producto salen en ella: Lagun-On); los títulos nunca llevan decimales.
+  const numericas = cajas.filter((c) => c.cy > yCab - (iCab >= 0 ? filas[iCab]!.h * 0.3 : 0) && esNumerica(c.text));
+  // La columna del importe, por su título («Importe», «Importe neto», «Valor»):
+  // lo que haya a su derecha (kilos, precio por kilo de Pomona) no es de la cuenta.
+  const tituloImporte =
+    iCab >= 0
+      ? (cajas.filter((c) => Math.abs(c.cy - yCab) < filas[iCab]!.h * 2.2 && /^(importe|valor|subtotal)\b/i.test(c.text.trim()))[0] ??
+        cajas.filter((c) => Math.abs(c.cy - yCab) < filas[iCab]!.h * 2.2 && /^total$/i.test(c.text.trim()))[0])
+      : undefined;
+  const xImporte = tituloImporte ? tituloImporte.x + tituloImporte.width / 2 : null;
+  // Cantidades enteras sueltas de una fila («6U», «1 BAR», «2 CAJ»), que no entran en las columnas de decimales.
+  const enterosDe = (texto: string) =>
+    [...texto.matchAll(/(?:^|\s)(\d{1,4})(?:u|un|uds?)?(?=\s|$)/gi)].map((m) => Number(m[1])).filter((k) => k > 0 && k < 1000);
+  // Filas que no son productos aunque lleven importe (Euskodis: impuestos, gravamen, subtotal de cada producto).
+  const AJUSTE = /(impuestos|gravamen|subtotal|bonifi|suma posiciones|movimiento|envases|punto verde)/i;
+  // cy: la altura de la fila en la tabla enderezada; cy0: la del primer número en la foto (para emparejar con su nombre).
+  type Candidata = { cy: number; cy0: number; h: number; nums: { n: number; x: number }[]; enteros: number[] };
+  const cuadraFila = (c: Candidata) => resolverLinea("", c.nums.map((x) => x.n), c.enteros) != null;
 
-  // 2) La tabla acaba en la primera fila de totales tras el primer producto.
+  /** Las filas de números de producto, con las cajas ya enderezadas (`t`, mismas posiciones que `cajas`). */
+  const filasDeProducto = (t: Caja[]): Candidata[] => {
+    const nums_ = numericas.map((c) => t[cajas.indexOf(c)]!);
+    let candidatas: Candidata[] = agruparFilas(nums_)
+      .map((f) => {
+        const fila = t.filter((c) => Math.abs(c.cy - f.cy) < f.h * 0.55);
+        let nums = f.cajas.flatMap((c) => decimales(c.text.replace(/\s*(€|eur|%|[a-c])\s*$/i, "")).map((n) => ({ n, x: c.x + c.width / 2 })));
+        // Enteros de toda la fila («1 17,50» de AsuaBerri viene en un solo trozo).
+        const enteros = enterosDe(fila.map((c) => c.text.replace(/\s[*±]\s/g, " ")).join(" "));
+        if (xImporte != null && tituloImporte && nums.length >= 2) {
+          const k = nums.reduce((m, x, i) => (Math.abs(x.x - xImporte) < Math.abs(nums[m]!.x - xImporte) ? i : m), 0);
+          const cortados = nums.slice(0, k + 1);
+          // Solo si así la línea cuadra y entera no (si no, la columna se ha leído torcida).
+          const cuenta = (l: typeof nums) => resolverLinea("", l.map((x) => x.n), enteros) != null;
+          if (k < nums.length - 1 && Math.abs(nums[k]!.x - xImporte) < Math.max(60, tituloImporte.width * 1.2) && cuenta(cortados) && !cuenta(nums)) nums = cortados;
+        }
+        const primera = f.cajas.reduce((a, c) => (c.x < a.x ? c : a));
+        const cy0 = (primera as Caja & { cy0?: number }).cy0 ?? primera.cy;
+        return { cy: f.cy, cy0, h: f.h, nums, enteros, ajuste: AJUSTE.test(fila.map((c) => c.text).join(" ")) };
+      })
+      .filter((f) => !f.ajuste && f.nums.length >= 1 && f.nums.some((x) => x.n !== 0));
+
+    // Una línea partida en dos filas (Emicar: «16,95  98,14» y, medio renglón
+    // más abajo, «5,7900»): dos filas seguidas que solas no cuadran y juntas sí, son una.
+    for (let i = 0; i + 1 < candidatas.length; i++) {
+      const [a, b] = [candidatas[i]!, candidatas[i + 1]!];
+      if (b.cy - a.cy > Math.max(a.h, b.h) * 1.6 || cuadraFila(a) || cuadraFila(b)) continue;
+      const junta: Candidata = { cy: (a.cy + b.cy) / 2, cy0: (a.cy0 + b.cy0) / 2, h: Math.max(a.h, b.h), nums: [...a.nums, ...b.nums].sort((x, y) => x.x - y.x), enteros: [...a.enteros, ...b.enteros] };
+      if (cuadraFila(junta)) candidatas = [...candidatas.slice(0, i), junta, ...candidatas.slice(i + 2)];
+    }
+
+    // Una fila con solo un numerito que no cuadra pegada a una línea que sí («1.00 C»
+    // de cajas debajo de cada producto de Gutiérrez-Angulo) no es otra línea.
+    return candidatas.filter(
+      (c, i) =>
+        !(c.nums.length === 1 && Math.abs(c.nums[0]!.n) < 10 && !cuadraFila(c) && [candidatas[i - 1], candidatas[i + 1]].some((o) => o && Math.abs(o.cy - c.cy) < Math.max(o.h, c.h) * 1.8 && cuadraFila(o))),
+    );
+  };
+
+  // La tabla, enderezada: la hoja doblada o la foto en ángulo dejan la columna
+  // del importe más alta o más baja que la del precio (Lagun-On: 11 px cada 175).
+  // Se prueban varias inclinaciones y vale la que deja más líneas que cuadran.
+  const xRef = numericas.length ? Math.min(...numericas.map((c) => c.x)) : 0;
+  let tabla = cajas;
+  let candidatas = filasDeProducto(cajas);
+  let cuadran = candidatas.filter(cuadraFila).length;
+  for (const pendiente of [0.01, -0.01, 0.02, -0.02, 0.03, -0.03, 0.04, -0.04, 0.05, -0.05, 0.06, -0.06, 0.08, -0.08]) {
+    const t = cajas.map((c) => ({ ...c, cy: c.cy - pendiente * (c.x + c.width / 2 - xRef), cy0: c.cy }));
+    const cs = filasDeProducto(t);
+    const n = cs.filter(cuadraFila).length;
+    if (n > cuadran) [tabla, candidatas, cuadran] = [t, cs, n];
+  }
+
+  // 2) La tabla acaba en la primera fila de totales tras el primer producto
+  // («Total mercancía» de Zubillaga no: detrás vienen las promociones).
   const yPrimera = candidatas[0]?.cy ?? Infinity;
-  const filaFin = filas.find((f) => {
+  const filaFin = agruparFilas(tabla).find((f) => {
     const t = textoFila(f);
-    return f.cy > yPrimera - 1 && FIN_TABLA.test(t) && !/suma\s+y\s+sigue/i.test(t) && (!CABECERA.test(t) || FIN_FUERTE.test(t));
+    return f.cy > yPrimera - 1 && FIN_TABLA.test(t) && !/suma\s+y\s+sigue|total\s+(mercanc|promoci)/i.test(t) && (!CABECERA.test(t) || FIN_FUERTE.test(t));
   });
   const yFin = filaFin?.cy ?? Infinity;
   const productos = candidatas.filter((f) => f.cy < yFin - 1);
@@ -687,9 +840,11 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
     // esté donde esté la descripción (Emicar la pone entre el peso y el precio).
     const xs = productos.map((p) => Math.max(...p.nums.map((n) => n.x))).sort((a, b) => a - b);
     const colImporte = xs[Math.floor(xs.length / 2)]!;
-    const paso = productos.length > 1 ? (productos.at(-1)!.cy - primero.cy) / (productos.length - 1) : primero.h * 1.6;
-    const desde = Math.max(yCab, primero.cy - paso * 0.9);
-    const hasta = Math.min(yFin, productos.at(-1)!.cy + paso * 0.9);
+    // Los nombres, en la foto tal cual (la hoja puede ir doblada y no solo torcida):
+    // se emparejan con la altura del primer número de cada fila.
+    const paso = productos.length > 1 ? Math.abs(productos.at(-1)!.cy0 - primero.cy0) / (productos.length - 1) || primero.h * 1.6 : primero.h * 1.6;
+    const desde = Math.max(yCab, Math.min(...productos.map((p) => p.cy0)) - paso * 0.9);
+    const hasta = Math.max(...productos.map((p) => p.cy0)) + paso * 0.9;
     const nombres = agruparFilas(cajas.filter((c) => c.x + c.width / 2 < colImporte - 4 && !esNumerica(c.text) && c.cy > desde && c.cy < hasta))
       .map((f) => ({ cy: f.cy, crudo: textoFila(f), nombre: limpiarNombre(textoFila(f)) }))
       .filter(
@@ -702,47 +857,33 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
           !NO_NOMBRE.test(f.crudo),
       );
 
-    // 4) Emparejar: si hay tantos nombres como filas de números, en orden
-    // (aguanta el desfase); si no, cada fila con el nombre más cercano.
-    const usados = new Set<number>();
+    // 4) Emparejar nombres y filas de números en orden, de arriba abajo, con el
+    // desfase de la hoja (doblada o torcida, los números salen medio renglón o
+    // uno entero por encima de su nombre) y saltándose el nombre o la fila que
+    // el OCR no haya leído.
+    const pareja = emparejarEnOrden(
+      nombres.map((x) => x.cy),
+      productos.map((x) => x.cy0),
+      paso,
+    );
     productos.forEach((p, i) => {
       let nombre = "";
       let crudo = "";
-      if (nombres.length === productos.length) {
-        ({ nombre, crudo } = nombres[i]!);
-      } else {
-        let mejor = -1;
-        for (let k = 0; k < nombres.length; k++) {
-          if (usados.has(k) || Math.abs(nombres[k]!.cy - p.cy) > paso * 0.75) continue;
-          if (mejor < 0 || Math.abs(nombres[k]!.cy - p.cy) < Math.abs(nombres[mejor]!.cy - p.cy)) mejor = k;
-        }
-        if (mejor >= 0) {
-          usados.add(mejor);
-          ({ nombre, crudo } = nombres[mejor]!);
-        }
-      }
+      const k = pareja[i]!;
+      if (k >= 0) ({ nombre, crudo } = nombres[k]!);
       let n = p.nums.map((x) => x.n);
-      // Cantidad entera («6 COCA COLA 12,50 75,00»): sin decimales no entra en
-      // las columnas; vale si 6 × 12,50 = 75,00.
-      // Solo el importe y una cantidad entera en la fila («2 … 178,00», el
-      // precio no se leyó): el precio sale de dividir, para revisar.
-      if (n.length === 1) {
-        const suelto = cajas.filter((c) => Math.abs(c.cy - p.cy) < p.h * 0.55 && /^\d{1,3}$/.test(c.text)).at(-1);
-        if (suelto && Number(suelto.text) > 0) n = [Number(suelto.text), n[0]!];
-      } else if (n.length === 2 || (n.length >= 2 && !cuadra(n[0]! * n[1]!, n.at(-1)!))) {
-        // En el nombre o en cualquier trozo suelto de la misma fila.
-        const fila = cajas.filter((c) => Math.abs(c.cy - p.cy) < p.h * 0.55).map((c) => c.text);
-        const enteros = [...`${crudo} ${fila.join(" ")}`.matchAll(/(?:^|\s)(\d{1,4})(?=\s|$)/g)].map((m) => Number(m[1])).filter((k) => k > 0);
-        const precio = n.at(-2)!;
-        const entero = enteros.find((k) => cuadra(k * precio, n.at(-1)!));
-        if (entero) n = [entero, precio, n.at(-1)!];
-      }
       // «S/CARGO», «SIN CARGO»: va gratis (la cifra que haya es la cantidad o el peso).
       if (/s\/\s?cargo|sin\s+cargo|gratis|regalo/i.test(crudo)) {
         r.lineas.push({ texto: nombre, cantidad: n[0] ?? null, precio: 0, importe: 0, estado: "ok" });
         return;
       }
-      const linea = lineaDeNumeros(nombre, n);
+      // Las cantidades enteras sueltas: las de la fila y las que se queden en el nombre.
+      const enteros = [...p.enteros, ...enterosDe(crudo)];
+      const cuadrada = resolverLinea(nombre, n, enteros);
+      // Solo el importe y una cantidad entera en la fila («2 … 178,00», el
+      // precio no se leyó): el precio sale de dividir, para revisar.
+      if (!cuadrada && n.length === 1 && enteros.length) n = [enteros.at(-1)!, n[0]!];
+      const linea = cuadrada ?? lineaDeNumeros(nombre, n);
       // Una fila de números sin nombre solo cuenta si cuadra.
       if ((nombre && n.length >= 1) || (linea.estado === "ok" && linea.cantidad != null)) r.lineas.push(linea);
     });
@@ -752,7 +893,6 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
   // el que acompañe a «total» / «a pagar»; si no, el mayor tras la tabla que
   // quede entre la suma de las líneas y la suma + 21 %.
   const numsTras = filas.filter((f) => f.cy >= (productos.at(-1)?.cy ?? -Infinity)).flatMap((f) => decimales(textoFila(f)));
-  const aparece = (s: number) => numsTras.some((n) => Math.abs(n - s) <= 0.02) || texto.some((l) => decimales(l).some((n) => Math.abs(n - s) <= 0.02));
   if (r.iva.length) {
     const conIva = redondear(r.iva.reduce((t, i) => t + i.base + i.cuota, 0));
     // El total tal como viene en el papel (Ipardis: base + IVA da 36,41 y el
@@ -798,12 +938,15 @@ export interface ProductoConocido {
   precio: number | null;
 }
 
+// Palabras que no distinguen un producto de otro: envases, medidas y relleno
+// («TOMATE FRITO LATA 3K JJJ» y «MAIZ DULCE LATA 3K JJJ» no se parecen en nada).
+const RELLENO = new Set(["lata", "latas", "bolsa", "caja", "cubo", "bote", "tarro", "pack", "botella", "pet", "brick", "barril", "de", "del", "la", "el", "los", "las", "con", "sin", "y", "en", "kg", "gr", "grs", "jjj", "jj", "cl", "ud", "uds", "un"]);
 const palabrasDe = (t: string) =>
   new Set(
     normalizarGasto(t)
       .replace(/[^a-z0-9ñ ]/g, " ")
       .split(" ")
-      .filter((p) => p.length >= 2),
+      .filter((p) => p.length >= 2 && !/\d/.test(p) && !RELLENO.has(p)),
   );
 
 /** Parecido entre dos nombres (0 a 1): palabras en común, con una letra de margen en las largas. */
