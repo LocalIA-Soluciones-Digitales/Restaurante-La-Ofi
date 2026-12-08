@@ -6,13 +6,26 @@ import { Etiqueta, FotoMarcada } from "@/components/admin/GastoMarcado";
 import { Modal } from "@/components/admin/Modal";
 import { Aviso, Campo, Cifra, aEuros, botonPeligro, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { Icon } from "@/components/ui/Icon";
-import { borrarGasto, documentosEntre, editarProveedorGasto, guardarGasto, marcasDeGasto, subirDocumentoGasto, verDocumentoGasto } from "@/lib/admin/gastos-actions";
+import { borrarGasto, contextoProveedor, documentosEntre, editarProveedorGasto, guardarGasto, marcasDeGasto, subirDocumentoGasto, verDocumentoGasto } from "@/lib/admin/gastos-actions";
 import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
 import type { DocumentoLeido, EstadoLectura } from "@/lib/gastos/documento";
 import { calcularMarcas, type MarcasGasto, type TipoMarca } from "@/lib/gastos/marcas";
 import { conciliar, juntaAlbaranes, periodoPorDefecto, queCuentan, type DocGasto } from "@/lib/gastos/conciliar";
-import { completarConHistorial, leerGasto, sumaLineas, type CategoriaGasto, type GastoLeido, type ProveedorMemoria, type TipoGasto } from "@/lib/gastos/ocr";
+import { agruparPaginas } from "@/lib/gastos/lote";
+import {
+  completarConHistorial,
+  completarLineas,
+  leerGasto,
+  sumaLineas,
+  type CategoriaGasto,
+  type GastoAnterior,
+  type GastoLeido,
+  type ProveedorMemoria,
+  type TipoGasto,
+} from "@/lib/gastos/ocr";
+import { supabaseNavegador } from "@/lib/supabase/browser";
+import type { ResultadoAccion } from "@/lib/pedidos/types";
 
 export interface Gasto {
   id: string;
@@ -94,6 +107,9 @@ export interface Borrador {
   leido?: GastoLeido;
   marcas?: MarcasGasto;
   ms?: number;
+  /** Para la cola de varias fotos: identifica el borrador y cuántas páginas junta. */
+  clave?: string;
+  paginas?: number;
 }
 
 export const vacio = (): Borrador => ({
@@ -129,7 +145,21 @@ export const deGasto = (g: Gasto): Borrador => ({
   agrupa: g.agrupa_desde && g.agrupa_hasta ? { desde: g.agrupa_desde, hasta: g.agrupa_hasta } : null,
 });
 
-export const deLectura = (r: GastoLeido, doc: DocumentoLeido): Borrador => ({
+/** Los colores de la foto; si algo falla al situarlos, el documento se lee igual, sin colores. */
+function marcasSeguras(doc: DocumentoLeido, r: GastoLeido): MarcasGasto | undefined {
+  try {
+    return calcularMarcas(doc.cajas, r, doc.ancho, doc.alto);
+  } catch (e) {
+    console.warn("[gastos] marcas", e);
+    return undefined;
+  }
+}
+
+/** Importes siempre con dos decimales («203,10», no «203,1»). */
+const euros2 = (n: number | null | undefined) => (n == null ? "" : n.toFixed(2).replace(".", ","));
+
+/** Lo leído → formulario. `lineas`: las mismas con los nombres ya aprendidos del proveedor (las marcas van con las leídas). */
+export const deLectura = (r: GastoLeido, doc: DocumentoLeido, lineas: GastoLeido["lineas"] = r.lineas): Borrador => ({
   ...vacio(),
   fecha: r.fecha ?? hoy(),
   tipo: r.tipo,
@@ -137,15 +167,76 @@ export const deLectura = (r: GastoLeido, doc: DocumentoLeido): Borrador => ({
   cif: r.cif ?? "",
   numero: r.numero ?? "",
   categoria: r.categoria ?? "otros",
-  total: euros(r.total ?? (r.lineas.length ? sumaLineas(r.lineas) : null)),
-  iva: r.iva.map((i) => ({ tipo: String(i.tipo), base: euros(i.base), cuota: euros(i.cuota) })),
-  lineas: r.lineas.map((l) => ({ texto: l.texto, cantidad: l.cantidad == null ? "" : String(l.cantidad).replace(".", ","), precio: euros(l.precio), importe: euros(l.importe) })),
+  total: euros2(r.total ?? (r.lineas.length ? sumaLineas(r.lineas) : null)),
+  iva: r.iva.map((i) => ({ tipo: String(i.tipo), base: euros2(i.base), cuota: euros2(i.cuota) })),
+  lineas: lineas.map((l) => ({ texto: l.texto, cantidad: l.cantidad == null ? "" : String(l.cantidad).replace(".", ","), precio: euros(l.precio), importe: euros2(l.importe) })),
   metodo_pago: r.tipo === "ticket" ? "tarjeta" : "",
   jpeg: doc.jpeg,
   leido: r,
-  marcas: calcularMarcas(doc.cajas, r, doc.ancho, doc.alto),
+  marcas: marcasSeguras(doc, r),
   ms: doc.ms,
 });
+
+/**
+ * Leer una o varias fotos a la vez. Cada albarán va por su cuenta; las páginas
+ * seguidas de un mismo documento se juntan en uno (con todas sus páginas en la
+ * foto). Lo que ya está apuntado se descarta avisando, y los conceptos se
+ * completan con lo ya guardado de ese proveedor. Deja una cola para revisar.
+ */
+export function useEscaneo({ proveedores, propios, anteriores }: { proveedores: ProveedorGasto[]; propios: { nombres: string[]; cif: string | null }; anteriores: GastoAnterior[] }) {
+  const [estado, setEstado] = useState<string | null>(null);
+  const [cola, setCola] = useState<Borrador[]>([]);
+  const [aviso, setAviso] = useState<{ tono: "ok" | "error" | "info"; texto: string } | null>(null);
+
+  const escanear = async (lista: FileList | File[] | null | undefined) => {
+    const files = [...(lista ?? [])];
+    if (!files.length) return;
+    setAviso(null);
+    setEstado(ESTADOS.preparando);
+    try {
+      const { leerDocumento, unirDocumentos } = await import("@/lib/gastos/documento");
+      const docs: DocumentoLeido[] = [];
+      const fallos: string[] = [];
+      for (const [i, f] of files.entries()) {
+        const delante = files.length > 1 ? `Foto ${i + 1} de ${files.length}: ` : "";
+        try {
+          docs.push(await leerDocumento(f, (e) => setEstado(delante ? delante + ESTADOS[e].charAt(0).toLowerCase() + ESTADOS[e].slice(1) : ESTADOS[e])));
+        } catch (e) {
+          fallos.push(`${f.name} (${e instanceof Error ? e.message : "no se pudo leer"})`);
+        }
+      }
+      const leer = (d: DocumentoLeido) => completarConHistorial(leerGasto(d.cajas, { memoria: proveedores, propios }), anteriores);
+      const grupos = agruparPaginas(docs.map(leer));
+      const nuevos: Borrador[] = [];
+      const repetidos: string[] = [];
+      for (const g of grupos) {
+        const doc = await unirDocumentos(g.map((k) => docs[k]!));
+        const r = leer(doc);
+        setEstado(`Comprobando ${r.proveedor ?? "el documento"}…`);
+        const ctx = await contextoProveedor({ proveedor: r.proveedor, cif: r.cif, numero: r.numero }).catch(() => null);
+        if (ctx?.duplicado) {
+          const d = ctx.duplicado;
+          repetidos.push(`${d.proveedor} nº ${d.numero} (${d.fecha.slice(8, 10)}/${d.fecha.slice(5, 7)})`);
+          continue;
+        }
+        nuevos.push({ ...deLectura(r, doc, completarLineas(r.lineas, ctx?.productos ?? [])), clave: crypto.randomUUID(), paginas: g.length });
+      }
+      const partes = [
+        repetidos.length ? `Ya estaban apuntados y se han descartado: ${repetidos.join(", ")}.` : "",
+        grupos.some((g) => g.length > 1) ? `Se han juntado las páginas de un mismo documento (${grupos.filter((g) => g.length > 1).map((g) => `${g.length} páginas`).join(", ")}).` : "",
+        fallos.length ? `No se han podido leer: ${fallos.join(", ")}.` : "",
+      ].filter(Boolean);
+      if (partes.length) setAviso({ tono: fallos.length ? "error" : "info", texto: partes.join(" ") });
+      setCola((c) => [...c, ...nuevos]);
+    } catch (e) {
+      setAviso({ tono: "error", texto: e instanceof Error ? `No se ha podido leer: ${e.message}` : "No se ha podido leer el documento." });
+    } finally {
+      setEstado(null);
+    }
+  };
+
+  return { estado, cola, aviso, setAviso, escanear, siguiente: () => setCola((c) => c.slice(1)) };
+}
 
 export function GastosPanel({
   mes,
@@ -161,8 +252,9 @@ export function GastosPanel({
   const router = useRouter();
   const [vista, setVista] = useState<"gastos" | "proveedores">("gastos");
   const [editando, setEditando] = useState<Borrador | null>(null);
-  const [leyendo, setLeyendo] = useState<EstadoLectura | null>(null);
-  const [aviso, setAviso] = useState<{ tono: "ok" | "error"; texto: string } | null>(null);
+  const escaneo = useEscaneo({ proveedores, propios, anteriores: gastos });
+  const { aviso, setAviso } = escaneo;
+  const leyendo = escaneo.estado;
   const [filtro, setFiltro] = useState<CategoriaGasto | "">("");
   const fotoRef = useRef<HTMLInputElement>(null);
   const archivoRef = useRef<HTMLInputElement>(null);
@@ -185,22 +277,10 @@ export function GastosPanel({
     router.push(`/admin/contabilidad?vista=gastos&mes=${d.toISOString().slice(0, 7)}`);
   };
 
-  const escanear = async (file: File | undefined) => {
-    if (!file) return;
-    setAviso(null);
-    setLeyendo("preparando");
-    try {
-      const { leerDocumento } = await import("@/lib/gastos/documento");
-      const doc = await leerDocumento(file, setLeyendo);
-      const r = completarConHistorial(leerGasto(doc.cajas, { memoria: proveedores, propios }), gastos);
-      setEditando(deLectura(r, doc));
-    } catch (e) {
-      setAviso({ tono: "error", texto: e instanceof Error ? `No se ha podido leer: ${e.message}` : "No se ha podido leer el documento." });
-    } finally {
-      setLeyendo(null);
-      if (fotoRef.current) fotoRef.current.value = "";
-      if (archivoRef.current) archivoRef.current.value = "";
-    }
+  const escanear = (files: FileList | null) => {
+    void escaneo.escanear(files ? [...files] : []);
+    if (fotoRef.current) fotoRef.current.value = "";
+    if (archivoRef.current) archivoRef.current.value = "";
   };
 
   const exportar = () =>
@@ -237,15 +317,15 @@ export function GastosPanel({
           </button>
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
-          <input ref={fotoRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => escanear(e.target.files?.[0])} />
-          <input ref={archivoRef} type="file" accept="image/*,application/pdf" hidden onChange={(e) => escanear(e.target.files?.[0])} />
+          <input ref={fotoRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => escanear(e.target.files)} />
+          <input ref={archivoRef} type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => escanear(e.target.files)} />
           <button type="button" disabled={!!leyendo} onClick={() => fotoRef.current?.click()} className={botonPrimario}>
             <Icon name="receipt" className="h-4 w-4" />
             Hacer foto
           </button>
           <button type="button" disabled={!!leyendo} onClick={() => archivoRef.current?.click()} className={botonSecundario}>
             <Icon name="download" className="h-4 w-4 rotate-180" />
-            Subir foto o PDF
+            Subir fotos o PDF
           </button>
           <button type="button" onClick={() => setEditando(vacio())} className={botonSecundario}>
             <Icon name="plus" className="h-4 w-4" />A mano
@@ -260,7 +340,7 @@ export function GastosPanel({
       {leyendo ? (
         <p role="status" className={`${card} flex items-center gap-3 p-4 text-sm font-semibold`}>
           <span className="h-4 w-4 animate-spin rounded-full border-2 border-marino border-t-transparent dark:border-neon dark:border-t-transparent" />
-          {ESTADOS[leyendo]}
+          {leyendo}
         </p>
       ) : null}
       {aviso ? <Aviso tono={aviso.tono}>{aviso.texto}</Aviso> : null}
@@ -310,13 +390,16 @@ export function GastosPanel({
         <ListaProveedores proveedores={proveedores} onCambio={() => router.refresh()} />
       )}
 
-      {editando ? (
+      {editando ?? escaneo.cola[0] ? (
         <EditorGasto
-          inicial={editando}
+          key={editando ? (editando.id ?? "nuevo") : escaneo.cola[0]!.clave}
+          inicial={(editando ?? escaneo.cola[0])!}
+          paso={!editando && escaneo.cola.length > 1 ? (escaneo.cola.length === 2 ? "queda 1 más" : `quedan ${escaneo.cola.length - 1} más`) : undefined}
           proveedores={proveedores}
-          onClose={() => setEditando(null)}
+          onClose={() => (editando ? setEditando(null) : escaneo.siguiente())}
           onGuardado={(texto, fecha) => {
-            setEditando(null);
+            if (editando) setEditando(null);
+            else escaneo.siguiente();
             // Un gasto de otro mes (la fecha es la del documento) no saldría
             // en el que se está viendo: se va a su mes.
             if (fecha && fecha.slice(0, 7) !== mes) {
@@ -427,20 +510,59 @@ function ListaProveedores({ proveedores, onCambio }: { proveedores: ProveedorGas
   );
 }
 
+/** La promesa o un error si tarda más de `ms`. */
+function conLimite<T>(p: Promise<T>, ms: number, mensaje: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error(mensaje)), ms);
+    p.then(
+      (v) => {
+        window.clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
+
+/**
+ * Sube la foto directa del navegador a Storage (sin pasar por el servidor de la
+ * web, que con fotos de varios cientos de KB era el paso lento) y, si no se
+ * puede (sin sesión de Supabase, backend local), por el servidor como antes.
+ */
+async function subirFoto(jpeg: Blob): Promise<ResultadoAccion<string | null>> {
+  const sb = supabaseNavegador();
+  if (sb) {
+    const ruta = `${new Date().getFullYear()}/${crypto.randomUUID()}.jpg`;
+    const { error } = await sb.storage.from("laofi-gastos").upload(ruta, jpeg, { contentType: "image/jpeg", upsert: false });
+    if (!error) return { ok: true, data: ruta };
+    console.warn("[gastos] subida directa", error.message);
+  }
+  const form = new FormData();
+  form.append("documento", jpeg, "documento.jpg");
+  return subirDocumentoGasto(form);
+}
+
 export function EditorGasto({
   inicial,
   proveedores,
   onClose,
   onGuardado,
+  paso: pasoCola,
 }: {
   inicial: Borrador;
   proveedores: ProveedorGasto[];
   onClose: () => void;
   onGuardado: (texto: string, fecha?: string) => void;
+  /** En la cola de varias fotos: cuántos quedan. */
+  paso?: string;
 }) {
   const [b, setB] = useState(inicial);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
+  const [paso, setPaso] = useState<string | null>(null);
   const [imagen, setImagen] = useState<string | null>(null);
   const [verTexto, setVerTexto] = useState(false);
   const set = (p: Partial<Borrador>) => setB((x) => ({ ...x, ...p }));
@@ -483,21 +605,23 @@ export function EditorGasto({
     if (!b.proveedor.trim()) return setError("Falta el proveedor.");
     if (totalC == null) return setError("Falta el total.");
     setGuardando(true);
-    let documento_path = b.documento_path;
-    if (b.jpeg && !documento_path) {
-      const form = new FormData();
-      form.append("documento", b.jpeg, "documento.jpg");
-      const s = await subirDocumentoGasto(form);
-      if (!s.ok) {
-        setGuardando(false);
-        return setError(s.error);
+    // Cada paso con su tiempo máximo y su error: antes, un fallo de red dejaba
+    // el botón en «Guardando…» para siempre.
+    const t0 = performance.now();
+    try {
+      let documento_path = b.documento_path;
+      if (b.jpeg && !documento_path) {
+        setPaso("Subiendo la foto…");
+        const s = await conLimite(subirFoto(b.jpeg), 60_000, "La foto tarda demasiado en subir. Revisa la conexión y vuelve a darle a Guardar.");
+        if (!s.ok) return setError(s.error);
+        documento_path = s.data;
+        set({ documento_path });
       }
-      documento_path = s.data;
-      set({ documento_path });
-    }
-    const { texto, ...lectura } = b.leido ?? { texto: null };
-    const agrupa = b.tipo === "factura" ? b.agrupa : null;
-    const r = await guardarGasto<Record<string, unknown>>({
+      const t1 = performance.now();
+      setPaso("Guardando…");
+      const { texto, ...lectura } = b.leido ?? { texto: null };
+      const agrupa = b.tipo === "factura" ? b.agrupa : null;
+      const r = await conLimite(guardarGasto<Record<string, unknown>>({
       id: b.id,
       fecha: b.fecha,
       tipo: b.tipo,
@@ -527,17 +651,23 @@ export function EditorGasto({
       ocr_lectura: b.leido ? { ...lectura, ms: b.ms, marcas: b.marcas ?? null } : null,
       agrupa_desde: agrupa?.desde ?? null,
       agrupa_hasta: agrupa?.hasta ?? null,
-    });
-    setGuardando(false);
-    if (!r.ok) return setError(r.error);
-    // Sin la migración de la factura de fin de mes, se guardaría como una factura más (y sumaría dos veces).
-    if (agrupa && r.data && !("agrupa_desde" in r.data)) {
-      return setError("Se ha guardado como factura normal: falta activar las facturas de fin de mes en la base de datos. Avisa a quien lleva la web.");
+    }), 30_000, "El guardado tarda demasiado. Revisa la conexión y vuelve a darle a Guardar.");
+      console.info(`[gastos] guardado en ${Math.round(performance.now() - t0)} ms (foto ${Math.round(t1 - t0)} ms)`);
+      if (!r.ok) return setError(r.error);
+      // Sin la migración de la factura de fin de mes, se guardaría como una factura más (y sumaría dos veces).
+      if (agrupa && r.data && !("agrupa_desde" in r.data)) {
+        return setError("Se ha guardado como factura normal: falta activar las facturas de fin de mes en la base de datos. Avisa a quien lleva la web.");
+      }
+      onGuardado(
+        agrupa ? "Factura de fin de mes guardada. No se suma al gasto: ya cuentan sus albaranes." : b.id ? "Gasto actualizado." : "Gasto guardado. El lector ya recuerda a este proveedor.",
+        b.fecha,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se ha podido guardar. Vuelve a intentarlo.");
+    } finally {
+      setGuardando(false);
+      setPaso(null);
     }
-    onGuardado(
-      agrupa ? "Factura de fin de mes guardada. No se suma al gasto: ya cuentan sus albaranes." : b.id ? "Gasto actualizado." : "Gasto guardado. El lector ya recuerda a este proveedor.",
-      b.fecha,
-    );
   };
 
   const eliminar = async () => {
@@ -551,7 +681,8 @@ export function EditorGasto({
   const ivaCambia = (i: number, p: Partial<Borrador["iva"][number]>) => set({ iva: b.iva.map((l, k) => (k === i ? { ...l, ...p } : l)) });
 
   return (
-    <Modal titulo={b.id ? "Editar gasto" : b.leido ? "Revisa lo leído" : "Nuevo gasto"} onClose={onClose} ancho={imagen ? "max-w-6xl" : "max-w-2xl"}>
+    <Modal
+      titulo={`${b.id ? "Editar gasto" : b.leido ? "Revisa lo leído" : "Nuevo gasto"}${b.paginas && b.paginas > 1 ? ` · ${b.paginas} páginas` : ""}${pasoCola ? ` (${pasoCola})` : ""}`} onClose={onClose} ancho={imagen ? "max-w-6xl" : "max-w-2xl"}>
       <div className={imagen ? "grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]" : "grid gap-5"}>
         {imagen ? (
           <div className="lg:sticky lg:top-0 lg:max-h-[78svh] lg:overflow-auto">
@@ -696,7 +827,7 @@ export function EditorGasto({
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={guardando} onClick={guardar} className={botonPrimario}>
               <Icon name="check" className="h-4 w-4" />
-              {guardando ? "Guardando…" : "Guardar gasto"}
+              {guardando ? (paso ?? "Guardando…") : "Guardar gasto"}
             </button>
             <button type="button" onClick={onClose} className={botonSecundario}>
               Cancelar

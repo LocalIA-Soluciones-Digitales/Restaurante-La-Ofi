@@ -66,8 +66,9 @@ export function conciliar(
   gastos: DocGasto[],
   textoFactura?: string[] | null,
 ): Conciliacion {
+  // Solo albaranes: las facturas sueltas del mismo proveedor (Emicar factura cada entrega) no se juntan.
   const delPeriodo = gastos
-    .filter((g) => g.id !== factura.id && !juntaAlbaranes(g) && g.fecha >= factura.agrupa_desde && g.fecha <= factura.agrupa_hasta && mismoProveedor(g, factura))
+    .filter((g) => g.id !== factura.id && g.tipo === "albaran" && !juntaAlbaranes(g) && g.fecha >= factura.agrupa_desde && g.fecha <= factura.agrupa_hasta && mismoProveedor(g, factura))
     .sort((a, b) => a.fecha.localeCompare(b.fecha));
   const texto = textoFactura?.length ? textoFactura.join(" ") : null;
   const textoAlfa = texto ? alfa(texto) : null;

@@ -126,7 +126,8 @@ export function calcularMarcas(cajas: OcrCaja[], leido: GastoLeido, ancho: numbe
     // «A / 129» viene en varios trozos: se marcan todos los de esa fila.
     const partes = leido.numero.split(/[\s/]+/).filter(Boolean);
     const fila = lista.find((f) => partes.every((p) => f.some((k) => !tipo.has(k) && k.t.includes(p))));
-    if (fila && partes.join("").length >= 2) for (const p of partes) marcar(fila.find((k) => !tipo.has(k) && k.t.includes(p))!, "numero");
+    // Un mismo trozo puede llevar varias partes («26-00/12814»): se marca una vez.
+    if (fila && partes.join("").length >= 2) for (const t of new Set(partes.map((p) => fila.find((k) => !tipo.has(k) && k.t.includes(p))))) if (t) marcar(t, "numero");
   }
 
   if (leido.cif) {

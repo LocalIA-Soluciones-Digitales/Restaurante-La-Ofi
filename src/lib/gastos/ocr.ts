@@ -734,6 +734,11 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
         const entero = enteros.find((k) => cuadra(k * precio, n.at(-1)!));
         if (entero) n = [entero, precio, n.at(-1)!];
       }
+      // «S/CARGO», «SIN CARGO»: va gratis (la cifra que haya es la cantidad o el peso).
+      if (/s\/\s?cargo|sin\s+cargo|gratis|regalo/i.test(crudo)) {
+        r.lineas.push({ texto: nombre, cantidad: n[0] ?? null, precio: 0, importe: 0, estado: "ok" });
+        return;
+      }
       const linea = lineaDeNumeros(nombre, n);
       // Una fila de números sin nombre solo cuenta si cuadra.
       if ((nombre && n.length >= 1) || (linea.estado === "ok" && linea.cantidad != null)) r.lineas.push(linea);
@@ -780,6 +785,54 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
 }
 
 // Aprender de lo ya guardado -----------------------------------------------------------------
+
+/** Un producto que ya se ha apuntado de un proveedor, con el nombre corregido. */
+export interface ProductoConocido {
+  texto: string;
+  precio: number | null;
+}
+
+const palabrasDe = (t: string) =>
+  new Set(
+    normalizarGasto(t)
+      .replace(/[^a-z0-9ñ ]/g, " ")
+      .split(" ")
+      .filter((p) => p.length >= 2),
+  );
+
+/** Parecido entre dos nombres (0 a 1): palabras en común, con una letra de margen en las largas. */
+export function parecidoNombres(a: string, b: string): number {
+  const [pa, pb] = [palabrasDe(a), palabrasDe(b)];
+  if (!pa.size || !pb.size) return 0;
+  let comunes = 0;
+  for (const x of pa) if ([...pb].some((y) => x === y || (x.length >= 5 && y.length >= 5 && distancia(x, y) <= 1))) comunes++;
+  return comunes / Math.max(pa.size, pb.size);
+}
+
+/**
+ * Pone el nombre bueno a las líneas con lo ya guardado del proveedor: el
+ * producto que más se le parece y, si el nombre salió ilegible, el único que
+ * tiene ese mismo precio. Los números de la línea no se tocan.
+ */
+export function completarLineas(lineas: LineaLeida[], conocidos: ProductoConocido[]): LineaLeida[] {
+  if (!conocidos.length) return lineas;
+  return lineas.map((l) => {
+    let mejor: ProductoConocido | null = null;
+    let parecido = 0;
+    for (const k of conocidos) {
+      const p = parecidoNombres(l.texto, k.texto);
+      if (p > parecido) [mejor, parecido] = [k, p];
+    }
+    if (mejor && parecido >= 0.5) return { ...l, texto: mejor.texto };
+    // Por el precio, si solo un producto conocido lo tiene (y el nombre leído no se parece a nada).
+    if (l.precio != null && l.precio > 0) {
+      const mismoPrecio = conocidos.filter((k) => k.precio != null && Math.abs(k.precio - l.precio!) <= Math.max(0.005, l.precio! * 0.002));
+      const nombres = new Set(mismoPrecio.map((k) => normalizarGasto(k.texto)));
+      if (nombres.size === 1 && parecido < 0.5) return { ...l, texto: mismoPrecio[0]!.texto };
+    }
+    return l;
+  });
+}
 
 export interface GastoAnterior {
   proveedor: string;

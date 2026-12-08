@@ -155,6 +155,33 @@ async function ocr(canvas: HTMLCanvasElement): Promise<{ cajas: OcrCaja[]; ms: n
   });
 }
 
+/**
+ * Las páginas de un mismo documento (varias fotos) en uno solo: las imágenes una
+ * debajo de otra, al mismo ancho, y las posiciones del texto desplazadas igual,
+ * para leerlo y marcarlo como si fuera una sola hoja larga.
+ */
+export async function unirDocumentos(docs: DocumentoLeido[]): Promise<DocumentoLeido> {
+  if (docs.length === 1) return docs[0]!;
+  const ancho = Math.min(LADO_GUARDADO, Math.max(...docs.map((d) => d.ancho)));
+  const altos = docs.map((d) => Math.round(d.alto * (ancho / d.ancho)));
+  const total = lienzo(ancho, altos.reduce((t, h) => t + h, 0));
+  const ctx = total.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, total.width, total.height);
+  const cajas: OcrCaja[] = [];
+  let y = 0;
+  for (const [i, d] of docs.entries()) {
+    const img = await createImageBitmap(d.jpeg);
+    ctx.drawImage(img, 0, y, ancho, altos[i]!);
+    img.close();
+    const e = ancho / d.ancho;
+    cajas.push(...d.cajas.map((c) => ({ ...c, x: c.x * e, y: c.y * e + y, width: c.width * e, height: c.height * e })));
+    y += altos[i]!;
+  }
+  const jpeg = await aJpeg(total);
+  return { cajas, jpeg, ancho, alto: total.height, ms: docs.reduce((t, d) => t + d.ms, 0), origen: docs[0]!.origen };
+}
+
 export const esPdf = (file: File) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 
 type PaginaPdf = Awaited<ReturnType<Awaited<ReturnType<typeof import("pdfjs-dist/legacy/build/pdf.mjs").getDocument>["promise"]>["getPage"]>>;

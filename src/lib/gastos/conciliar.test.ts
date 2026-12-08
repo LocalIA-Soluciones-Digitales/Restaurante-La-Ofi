@@ -45,6 +45,11 @@ describe("factura de fin de mes", () => {
     expect(c.sinApuntar).toEqual(["26-00/12333"]);
   });
 
+  it("no junta las facturas sueltas del proveedor, solo sus albaranes", () => {
+    const facturaSuelta = { ...alb("f0", "2026-11-20", "F3839", 50), tipo: "factura" };
+    expect(conciliar(factura, [...gastos, facturaSuelta]).albaranes.map((a) => a.id)).toEqual(["a1", "a2", "a3"]);
+  });
+
   it("las facturas que juntan albaranes no se suman al gasto", () => {
     const f = { ...alb("f1", "2026-11-30", "F-11", 300), tipo: "factura", agrupa_desde: "2026-11-01", agrupa_hasta: "2026-11-30" };
     expect(queCuentan([...gastos, f]).map((g) => g.id)).not.toContain("f1");

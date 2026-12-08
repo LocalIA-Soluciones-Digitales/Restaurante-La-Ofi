@@ -2,15 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { CATEGORIAS, ESTADOS, EditorGasto, TIPOS, deGasto, deLectura, vacio, type Borrador, type Gasto, type ProveedorGasto } from "@/components/admin/GastosPanel";
+import { CATEGORIAS, EditorGasto, TIPOS, deGasto, useEscaneo, vacio, type Borrador, type Gasto, type ProveedorGasto } from "@/components/admin/GastosPanel";
 import { BarrasPrevision, Delta } from "@/components/admin/graficos";
 import { Aviso, botonPrimario, botonSecundario, card, input } from "@/components/admin/ui";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { buscarGastosHistorial } from "@/lib/admin/gastos-actions";
 import { conciliar, juntaAlbaranes, queCuentan, type Conciliacion, type DocGasto } from "@/lib/gastos/conciliar";
 import { buscarEnGastos, moverPeriodo, periodo, type GastoIndice, type TipoPeriodo } from "@/lib/gastos/control";
-import type { EstadoLectura } from "@/lib/gastos/documento";
-import { completarConHistorial, leerGasto, type CategoriaGasto } from "@/lib/gastos/ocr";
+import type { CategoriaGasto } from "@/lib/gastos/ocr";
 import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
 
@@ -70,8 +69,10 @@ export function ControlGastos({
   const router = useRouter();
   const [cargando, startTransition] = useTransition();
   const [editando, setEditando] = useState<Borrador | null>(null);
-  const [leyendo, setLeyendo] = useState<EstadoLectura | null>(null);
-  const [aviso, setAviso] = useState<{ tono: "ok" | "error"; texto: string } | null>(null);
+  // Leer una o varias fotos: una cola de borradores para revisar uno tras otro.
+  const escaneo = useEscaneo({ proveedores, propios, anteriores: indice });
+  const { aviso, setAviso } = escaneo;
+  const leyendo = escaneo.estado;
   const [filtro, setFiltro] = useState<CategoriaGasto | "">("");
   const fotoRef = useRef<HTMLInputElement>(null);
   const archivoRef = useRef<HTMLInputElement>(null);
@@ -141,22 +142,10 @@ export function ControlGastos({
   const mediaMensual = mesesPrevios.length ? mesesPrevios.reduce((t, m) => t + m.total, 0) / mesesPrevios.length : undefined;
 
   // --- Escanear ---------------------------------------------------------------------------
-  const escanear = async (file: File | undefined) => {
-    if (!file) return;
-    setAviso(null);
-    setLeyendo("preparando");
-    try {
-      const { leerDocumento } = await import("@/lib/gastos/documento");
-      const doc = await leerDocumento(file, setLeyendo);
-      // Con lo ya guardado: la serie del nº de cada proveedor y quién usa cada serie.
-      setEditando(deLectura(completarConHistorial(leerGasto(doc.cajas, { memoria: proveedores, propios }), indice), doc));
-    } catch (e) {
-      setAviso({ tono: "error", texto: e instanceof Error ? `No se ha podido leer: ${e.message}` : "No se ha podido leer el documento." });
-    } finally {
-      setLeyendo(null);
-      if (fotoRef.current) fotoRef.current.value = "";
-      if (archivoRef.current) archivoRef.current.value = "";
-    }
+  const escanear = (files: FileList | null) => {
+    void escaneo.escanear(files ? [...files] : []);
+    if (fotoRef.current) fotoRef.current.value = "";
+    if (archivoRef.current) archivoRef.current.value = "";
   };
 
   const exportar = () =>
@@ -265,8 +254,8 @@ export function ControlGastos({
         {cargando ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-marino border-t-transparent dark:border-neon dark:border-t-transparent" aria-label="Cargando" /> : null}
 
         <div className="ml-auto hidden flex-wrap gap-2 lg:flex">
-          <input ref={fotoRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => escanear(e.target.files?.[0])} />
-          <input ref={archivoRef} type="file" accept="image/*,application/pdf" hidden onChange={(e) => escanear(e.target.files?.[0])} />
+          <input ref={fotoRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => escanear(e.target.files)} />
+          <input ref={archivoRef} type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => escanear(e.target.files)} />
           <button type="button" disabled={!!leyendo} onClick={() => archivoRef.current?.click()} className={botonPrimario}>
             <Icon name="receipt" className="h-4 w-4" />
             Subir albarán
@@ -310,7 +299,7 @@ export function ControlGastos({
       {leyendo ? (
         <p role="status" className={`${card} flex items-center gap-3 p-4 text-sm font-semibold`}>
           <span className="h-4 w-4 animate-spin rounded-full border-2 border-marino border-t-transparent dark:border-neon dark:border-t-transparent" />
-          {ESTADOS[leyendo]}
+          {leyendo}
         </p>
       ) : null}
       {aviso ? <Aviso tono={aviso.tono}>{aviso.texto}</Aviso> : null}
@@ -473,7 +462,7 @@ export function ControlGastos({
           <Icon name="receipt" className="h-5 w-5" />
           Foto al albarán
         </button>
-        <button type="button" disabled={!!leyendo} onClick={() => archivoRef.current?.click()} className={`${botonSecundario} min-h-12`} title="Subir foto o PDF">
+        <button type="button" disabled={!!leyendo} onClick={() => archivoRef.current?.click()} className={`${botonSecundario} min-h-12`} title="Subir una o varias fotos o PDF">
           <Icon name="download" className="h-5 w-5 rotate-180" />
           <span className="sr-only">Subir foto o PDF</span>
         </button>
@@ -483,14 +472,21 @@ export function ControlGastos({
         </button>
       </div>
 
-      {editando ? (
+      {editando ?? escaneo.cola[0] ? (
         <EditorGasto
-          inicial={editando}
+          key={editando ? (editando.id ?? "nuevo") : escaneo.cola[0]!.clave}
+          inicial={(editando ?? escaneo.cola[0])!}
+          paso={!editando && escaneo.cola.length > 1 ? (escaneo.cola.length === 2 ? "queda 1 más" : `quedan ${escaneo.cola.length - 1} más`) : undefined}
           proveedores={proveedores}
-          onClose={() => setEditando(null)}
+          onClose={() => (editando ? setEditando(null) : escaneo.siguiente())}
           onGuardado={(texto, f) => {
-            setEditando(null);
-            if (f && (f < p.desde || f > p.hasta)) {
+            const quedan = editando ? 0 : escaneo.cola.length - 1;
+            if (editando) setEditando(null);
+            else escaneo.siguiente();
+            // Con más fotos en la cola, se sigue con la siguiente; al acabar, se recarga.
+            if (quedan > 0) {
+              setAviso({ tono: "ok", texto: `${texto} ${quedan === 1 ? "Queda 1" : `Quedan ${quedan}`} por revisar.` });
+            } else if (f && (f < p.desde || f > p.hasta)) {
               setAviso({ tono: "ok", texto: `${texto} Está apuntado el ${fmtFecha(f, { day: "numeric", month: "long", year: "numeric" })}, la fecha del documento.` });
               ir("dia", f);
             } else {

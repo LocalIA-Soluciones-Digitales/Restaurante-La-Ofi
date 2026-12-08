@@ -2,7 +2,8 @@
 
 import { rpcAdmin } from "@/lib/admin/actions";
 import { obtenerSesionAdmin, supabaseStaff } from "@/lib/admin/session";
-import type { DocGasto } from "@/lib/gastos/conciliar";
+import { mismoProveedor, type DocGasto } from "@/lib/gastos/conciliar";
+import type { ProductoConocido } from "@/lib/gastos/ocr";
 import type { MarcasGasto } from "@/lib/gastos/marcas";
 import { aIndice, buscarEnGastos, normalizar, type GastoIndice } from "@/lib/gastos/control";
 import type { ResultadoAccion } from "@/lib/pedidos/types";
@@ -28,6 +29,38 @@ export async function buscarGastosHistorial(consulta: string): Promise<Resultado
   const r = await gastosEntre<{ gastos: GastoIndice[] }>("2000-01-01", "2999-12-31");
   if (!r.ok) return r;
   return { ok: true, data: buscarEnGastos(r.data?.gastos ?? [], consulta, 100).map(aIndice) };
+}
+
+interface GastoConLineas extends DocGasto {
+  lineas: { texto: string; cantidad: number | null; precio_centimos: number | null; importe_centimos: number | null }[];
+}
+
+/**
+ * Lo ya guardado de un proveedor, para lo que se acaba de leer: si ese
+ * documento ya está apuntado (mismo proveedor y nº) y los productos que se le
+ * han apuntado (con el nombre corregido), para poner bien los conceptos.
+ */
+export async function contextoProveedor(leido: { proveedor: string | null; cif: string | null; numero: string | null }): Promise<{
+  duplicado: GastoIndice | null;
+  productos: ProductoConocido[];
+}> {
+  const vacio = { duplicado: null, productos: [] };
+  if (!leido.proveedor && !leido.cif) return vacio;
+  const r = await gastosEntre<{ gastos: (GastoConLineas & GastoIndice)[] }>("2000-01-01", "2999-12-31");
+  if (!r.ok || !r.data) return vacio;
+  const suyos = r.data.gastos.filter((g) => mismoProveedor(g, { proveedor: leido.proveedor ?? "", cif: leido.cif })).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const alfa = (t: string | null | undefined) => (t ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const duplicado = leido.numero && alfa(leido.numero).length >= 3 ? (suyos.find((g) => alfa(g.numero) === alfa(leido.numero)) ?? null) : null;
+  const productos = new Map<string, ProductoConocido>();
+  for (const g of suyos) {
+    for (const l of g.lineas ?? []) {
+      const clave = normalizar(l.texto);
+      if (clave.length < 3 || productos.has(clave)) continue;
+      const precio = l.precio_centimos != null ? l.precio_centimos / 100 : l.importe_centimos != null && l.cantidad ? l.importe_centimos / 100 / l.cantidad : null;
+      productos.set(clave, { texto: l.texto, precio });
+    }
+  }
+  return { duplicado: duplicado ? aIndice(duplicado) : null, productos: [...productos.values()].slice(0, 400) };
 }
 
 /** Las marcas de colores de un gasto guardado (dónde leyó cada dato en la foto). Sin ellas, null. */

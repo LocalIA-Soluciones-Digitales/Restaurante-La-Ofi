@@ -85,6 +85,8 @@ export const AYUDA: Record<string, AyudaSeccion> = {
       "Toca cualquier albarán para ver la foto, corregirlo o borrarlo.",
     ],
     consejos: [
+      "Puedes subir varias fotos a la vez: cada albarán se revisa por su cuenta, uno tras otro, y las páginas seguidas de un mismo albarán se juntan en uno. Si alguno ya estaba apuntado, se descarta y te lo dice.",
+      "Los conceptos se aprenden: lo que corrijas de un proveedor sale bien la próxima vez que llegue un albarán suyo.",
       "Toca una categoría para ver solo sus albaranes, o un proveedor para ver todos los suyos.",
       "La factura de fin de mes que junta los albaranes: apúntala como «Factura» y marca «Factura de fin de mes». No se suma otra vez al gasto y dice si cuadra con los albaranes apuntados o cuáles faltan.",
       "El buscador mira los últimos 12 meses; «Buscar también en años anteriores» mira todo.",
