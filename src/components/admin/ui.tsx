@@ -47,7 +47,7 @@ export function Cifra({ label, valor, icon, tono = "neutro" }: { label: string; 
 
 export function Campo({ label, children, ayuda }: { label: ReactNode; children: ReactNode; ayuda?: ReactNode }) {
   return (
-    <label className="grid gap-1.5 text-sm">
+    <label className="grid content-start gap-1.5 text-sm">
       <span className="font-semibold">{label}</span>
       {children}
       {ayuda ? <span className="text-xs text-carbon-muted dark:text-crema/55">{ayuda}</span> : null}

@@ -479,6 +479,7 @@ export function ControlGastos({
           paso={!editando && escaneo.cola.length > 1 ? (escaneo.cola.length === 2 ? "queda 1 más" : `quedan ${escaneo.cola.length - 1} más`) : undefined}
           proveedores={proveedores}
           onClose={() => (editando ? setEditando(null) : escaneo.siguiente())}
+          onAviso={(texto) => setAviso({ tono: "error", texto })}
           onGuardado={(texto, f) => {
             const quedan = editando ? 0 : escaneo.cola.length - 1;
             if (editando) setEditando(null);

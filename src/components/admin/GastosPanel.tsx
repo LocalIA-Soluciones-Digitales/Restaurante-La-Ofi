@@ -397,6 +397,7 @@ export function GastosPanel({
           paso={!editando && escaneo.cola.length > 1 ? (escaneo.cola.length === 2 ? "queda 1 más" : `quedan ${escaneo.cola.length - 1} más`) : undefined}
           proveedores={proveedores}
           onClose={() => (editando ? setEditando(null) : escaneo.siguiente())}
+          onAviso={(texto) => setAviso({ tono: "error", texto })}
           onGuardado={(texto, fecha) => {
             if (editando) setEditando(null);
             else escaneo.siguiente();
@@ -545,12 +546,29 @@ async function subirFoto(jpeg: Blob): Promise<ResultadoAccion<string | null>> {
   return subirDocumentoGasto(form);
 }
 
+/** Sube la foto de un gasto ya guardado y se la engancha (en segundo plano: el formulario ya se ha cerrado). */
+async function subirFotoDespues(jpeg: Blob, datos: Record<string, unknown>, onAviso?: (texto: string) => void) {
+  const t0 = performance.now();
+  try {
+    const s = await conLimite(subirFoto(jpeg), 90_000, "la foto tarda demasiado en subir");
+    if (!s.ok) throw new Error(s.error);
+    if (!s.data) return; // Sin almacén de fotos (backend local).
+    const r = await conLimite(guardarGasto({ ...datos, documento_path: s.data }), 30_000, "no se ha podido enganchar la foto al gasto");
+    if (!r.ok) throw new Error(r.error);
+    console.info(`[gastos] foto subida en ${Math.round(performance.now() - t0)} ms`);
+  } catch (e) {
+    console.warn("[gastos] foto", e);
+    onAviso?.(`El gasto ${String(datos.proveedor ?? "")} ${datos.numero ? `nº ${String(datos.numero)} ` : ""}se ha guardado, pero sin su foto (${e instanceof Error ? e.message : "error al subirla"}).`);
+  }
+}
+
 export function EditorGasto({
   inicial,
   proveedores,
   onClose,
   onGuardado,
   paso: pasoCola,
+  onAviso,
 }: {
   inicial: Borrador;
   proveedores: ProveedorGasto[];
@@ -558,11 +576,12 @@ export function EditorGasto({
   onGuardado: (texto: string, fecha?: string) => void;
   /** En la cola de varias fotos: cuántos quedan. */
   paso?: string;
+  /** Para avisar de lo que pase después de cerrar (la foto que sube en segundo plano). */
+  onAviso?: (texto: string) => void;
 }) {
   const [b, setB] = useState(inicial);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
-  const [paso, setPaso] = useState<string | null>(null);
   const [imagen, setImagen] = useState<string | null>(null);
   const [verTexto, setVerTexto] = useState(false);
   const set = (p: Partial<Borrador>) => setB((x) => ({ ...x, ...p }));
@@ -605,23 +624,13 @@ export function EditorGasto({
     if (!b.proveedor.trim()) return setError("Falta el proveedor.");
     if (totalC == null) return setError("Falta el total.");
     setGuardando(true);
-    // Cada paso con su tiempo máximo y su error: antes, un fallo de red dejaba
-    // el botón en «Guardando…» para siempre.
+    // Primero el gasto, sin esperar a la foto: subir la foto era lo que dejaba
+    // «Guardando…» colgado. La foto sube después, en segundo plano, y se le
+    // engancha al gasto; si falla, el gasto queda guardado sin foto y se avisa.
     const t0 = performance.now();
-    try {
-      let documento_path = b.documento_path;
-      if (b.jpeg && !documento_path) {
-        setPaso("Subiendo la foto…");
-        const s = await conLimite(subirFoto(b.jpeg), 60_000, "La foto tarda demasiado en subir. Revisa la conexión y vuelve a darle a Guardar.");
-        if (!s.ok) return setError(s.error);
-        documento_path = s.data;
-        set({ documento_path });
-      }
-      const t1 = performance.now();
-      setPaso("Guardando…");
-      const { texto, ...lectura } = b.leido ?? { texto: null };
-      const agrupa = b.tipo === "factura" ? b.agrupa : null;
-      const r = await conLimite(guardarGasto<Record<string, unknown>>({
+    const { texto, ...lectura } = b.leido ?? { texto: null };
+    const agrupa = b.tipo === "factura" ? b.agrupa : null;
+    const datos = {
       id: b.id,
       fecha: b.fecha,
       tipo: b.tipo,
@@ -645,19 +654,27 @@ export function EditorGasto({
         })),
       metodo_pago: b.metodo_pago || null,
       notas: b.notas,
-      documento_path,
+      documento_path: b.documento_path,
       proveedor_leido: b.leido?.proveedorLeido ?? null,
       ocr_texto: texto ? texto.join("\n") : null,
       ocr_lectura: b.leido ? { ...lectura, ms: b.ms, marcas: b.marcas ?? null } : null,
       agrupa_desde: agrupa?.desde ?? null,
       agrupa_hasta: agrupa?.hasta ?? null,
-    }), 30_000, "El guardado tarda demasiado. Revisa la conexión y vuelve a darle a Guardar.");
-      console.info(`[gastos] guardado en ${Math.round(performance.now() - t0)} ms (foto ${Math.round(t1 - t0)} ms)`);
+    };
+    try {
+      const r = await conLimite(
+        guardarGasto<Record<string, unknown>>(datos),
+        30_000,
+        "El guardado no responde. Revisa la conexión y vuelve a darle a Guardar.",
+      );
+      console.info(`[gastos] guardado en ${Math.round(performance.now() - t0)} ms`);
       if (!r.ok) return setError(r.error);
       // Sin la migración de la factura de fin de mes, se guardaría como una factura más (y sumaría dos veces).
       if (agrupa && r.data && !("agrupa_desde" in r.data)) {
         return setError("Se ha guardado como factura normal: falta activar las facturas de fin de mes en la base de datos. Avisa a quien lleva la web.");
       }
+      const id = typeof r.data?.id === "string" ? r.data.id : b.id;
+      if (b.jpeg && !b.documento_path && id) void subirFotoDespues(b.jpeg, { ...datos, id }, onAviso);
       onGuardado(
         agrupa ? "Factura de fin de mes guardada. No se suma al gasto: ya cuentan sus albaranes." : b.id ? "Gasto actualizado." : "Gasto guardado. El lector ya recuerda a este proveedor.",
         b.fecha,
@@ -666,7 +683,6 @@ export function EditorGasto({
       setError(e instanceof Error ? e.message : "No se ha podido guardar. Vuelve a intentarlo.");
     } finally {
       setGuardando(false);
-      setPaso(null);
     }
   };
 
@@ -827,7 +843,7 @@ export function EditorGasto({
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={guardando} onClick={guardar} className={botonPrimario}>
               <Icon name="check" className="h-4 w-4" />
-              {guardando ? (paso ?? "Guardando…") : "Guardar gasto"}
+              {guardando ? "Guardando…" : "Guardar gasto"}
             </button>
             <button type="button" onClick={onClose} className={botonSecundario}>
               Cancelar
