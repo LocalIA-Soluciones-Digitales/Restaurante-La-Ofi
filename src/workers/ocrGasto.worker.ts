@@ -30,6 +30,11 @@ async function cargarServicio(): Promise<PaddleOcrService> {
   return s;
 }
 
+// Versión del lector: cambiarla da al worker otro nombre de fichero, y así los
+// navegadores no reutilizan una copia guardada con cabeceras viejas (la CSP del
+// worker viaja con su respuesta, que se guarda en caché como «immutable»).
+const VERSION_LECTOR = "2026-12-08";
+
 const responder = (r: OcrRespuesta) => (self as unknown as { postMessage: (m: OcrRespuesta) => void }).postMessage(r);
 
 self.addEventListener("message", async (e: MessageEvent<OcrPeticion>) => {
@@ -50,6 +55,8 @@ self.addEventListener("message", async (e: MessageEvent<OcrPeticion>) => {
     const cajas = res.results.map((r) => ({ text: r.text, ...r.box }));
     responder({ id, tipo: "listo", cajas, ms: Math.round(performance.now() - t0) });
   } catch (err) {
-    responder({ id, tipo: "error", mensaje: err instanceof Error ? err.message : String(err) });
+    const mensaje = err instanceof Error ? err.message : String(err);
+    console.error(`[lector ${VERSION_LECTOR}]`, mensaje);
+    responder({ id, tipo: "error", mensaje });
   }
 });
