@@ -40,7 +40,7 @@ interface GastoConLineas extends DocGasto {
  * documento ya está apuntado (mismo proveedor y nº) y los productos que se le
  * han apuntado (con el nombre corregido), para poner bien los conceptos.
  */
-export async function contextoProveedor(leido: { proveedor: string | null; cif: string | null; numero: string | null }): Promise<{
+export async function contextoProveedor(leido: { proveedor: string | null; cif: string | null; numero: string | null; /** Al editar un gasto, ese mismo no cuenta. */ excluirId?: string }): Promise<{
   duplicado: GastoIndice | null;
   productos: ProductoConocido[];
 }> {
@@ -48,7 +48,7 @@ export async function contextoProveedor(leido: { proveedor: string | null; cif: 
   if (!leido.proveedor && !leido.cif) return vacio;
   const r = await gastosEntre<{ gastos: (GastoConLineas & GastoIndice)[] }>("2000-01-01", "2999-12-31");
   if (!r.ok || !r.data) return vacio;
-  const suyos = r.data.gastos.filter((g) => mismoProveedor(g, { proveedor: leido.proveedor ?? "", cif: leido.cif })).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const suyos = r.data.gastos.filter((g) => g.id !== leido.excluirId && mismoProveedor(g, { proveedor: leido.proveedor ?? "", cif: leido.cif })).sort((a, b) => b.fecha.localeCompare(a.fecha));
   const alfa = (t: string | null | undefined) => (t ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   const duplicado = leido.numero && alfa(leido.numero).length >= 3 ? (suyos.find((g) => alfa(g.numero) === alfa(leido.numero)) ?? null) : null;
   const productos = new Map<string, ProductoConocido>();
@@ -57,7 +57,7 @@ export async function contextoProveedor(leido: { proveedor: string | null; cif: 
       const clave = normalizar(l.texto);
       if (clave.length < 3 || productos.has(clave)) continue;
       const precio = l.precio_centimos != null ? l.precio_centimos / 100 : l.importe_centimos != null && l.cantidad ? l.importe_centimos / 100 / l.cantidad : null;
-      productos.set(clave, { texto: l.texto, precio });
+      productos.set(clave, { texto: l.texto, precio, fecha: g.fecha });
     }
   }
   return { duplicado: duplicado ? aIndice(duplicado) : null, productos: [...productos.values()].slice(0, 400) };

@@ -975,6 +975,8 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
 export interface ProductoConocido {
   texto: string;
   precio: number | null;
+  /** Fecha del último gasto en que se apuntó (YYYY-MM-DD). */
+  fecha?: string;
 }
 
 // Palabras que no distinguen un producto de otro: envases, medidas y relleno

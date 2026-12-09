@@ -13,6 +13,7 @@ import type { DocumentoLeido, EstadoLectura } from "@/lib/gastos/documento";
 import { calcularMarcas, type MarcasGasto, type TipoMarca } from "@/lib/gastos/marcas";
 import { conciliar, juntaAlbaranes, periodoPorDefecto, queCuentan, type DocGasto } from "@/lib/gastos/conciliar";
 import { agruparPaginas } from "@/lib/gastos/lote";
+import { cambioDePrecio, type CambioPrecio } from "@/lib/gastos/precios";
 import {
   completarConHistorial,
   completarLineas,
@@ -21,6 +22,7 @@ import {
   type CategoriaGasto,
   type GastoAnterior,
   type GastoLeido,
+  type ProductoConocido,
   type ProveedorMemoria,
   type TipoGasto,
 } from "@/lib/gastos/ocr";
@@ -609,6 +611,23 @@ export function EditorGasto({
     }
   }, [inicial]);
 
+  // Los precios de la última vez de este proveedor, para avisar si algo sube o baja.
+  const [conocidos, setConocidos] = useState<ProductoConocido[]>([]);
+  useEffect(() => {
+    if (!b.proveedor.trim() && !b.cif.trim()) return setConocidos([]);
+    let vivo = true;
+    const t = setTimeout(() => {
+      contextoProveedor({ proveedor: b.proveedor.trim() || null, cif: b.cif.trim() || null, numero: null, excluirId: b.id })
+        .then((c) => vivo && setConocidos(c.productos))
+        .catch(() => {});
+    }, 500);
+    return () => {
+      vivo = false;
+      clearTimeout(t);
+    };
+  }, [b.proveedor, b.cif, b.id]);
+  const cambios = useMemo(() => b.lineas.map((l) => cambioDePrecio(l.texto, centimos(l.precio) == null ? null : centimos(l.precio)! / 100, conocidos)), [b.lineas, conocidos]);
+
   // Al elegir un proveedor conocido, su CIF y su categoría.
   const elegirProveedor = (nombre: string) => {
     const p = proveedores.find((x) => x.nombre === nombre);
@@ -806,7 +825,7 @@ export function EditorGasto({
             </button>
           </section>
 
-          <Comprobacion b={b} totalC={totalC} sumaIva={sumaIva} />
+          <Comprobacion b={b} totalC={totalC} sumaIva={sumaIva} cambios={cambios} />
 
           <section className="grid gap-2" aria-labelledby="lineas-titulo">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -865,6 +884,7 @@ export function EditorGasto({
                       <Icon name="trash" className="h-4 w-4" />
                       <span className="sr-only">Quitar este concepto</span>
                     </button>
+                    {cambios[k] ? <AvisoPrecio cambio={cambios[k]!} /> : null}
                   </li>
                 );
               })}
@@ -1025,7 +1045,30 @@ function FacturaMensual({ b, totalC, onCambio }: { b: Borrador; totalC: number |
  * Las cuentas del documento de un vistazo: base + IVA frente al total y lo que
  * suman los conceptos. En verde si cuadra; si no, cuánto falta o sobra.
  */
-function Comprobacion({ b, totalC, sumaIva }: { b: Borrador; totalC: number | null; sumaIva: { base: number; cuota: number } }) {
+const fechaCorta = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
+const eurosPrecio = (n: number) => `${n.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} €`;
+
+/** Bajo el concepto: el precio ha subido (o bajado) desde la última vez. */
+function AvisoPrecio({ cambio }: { cambio: CambioPrecio }) {
+  const sube = cambio.pct > 0;
+  return (
+    <p
+      className={`col-span-4 flex flex-wrap items-center gap-x-2 rounded-xl px-2.5 py-1.5 text-xs sm:col-span-5 ${
+        sube ? "bg-terracota-soft/60 text-terracota dark:bg-terracota/15" : "bg-oliva/10 text-oliva"
+      }`}
+    >
+      <span className="font-semibold">
+        {sube ? "▲ Sube" : "▼ Baja"} {Math.abs(cambio.pct).toLocaleString("es-ES")} %
+      </span>
+      <span className="tabular-nums text-carbon-muted dark:text-crema/65">
+        {eurosPrecio(cambio.antes)} → {eurosPrecio(cambio.ahora)}
+        {cambio.fecha ? ` · antes, el ${fechaCorta(cambio.fecha)}` : ""}
+      </span>
+    </p>
+  );
+}
+
+function Comprobacion({ b, totalC, sumaIva, cambios }: { b: Borrador; totalC: number | null; sumaIva: { base: number; cuota: number }; cambios: (CambioPrecio | null)[] }) {
   if (totalC == null) return null;
   const lineas = b.lineas.reduce((t, l) => t + (centimos(l.importe) ?? 0), 0);
   const conIva = sumaIva.base + sumaIva.cuota;
@@ -1052,6 +1095,17 @@ function Comprobacion({ b, totalC, sumaIva }: { b: Borrador; totalC: number | nu
             ? "Igual que la base sin IVA"
             : "Igual que el total"
           : `${b.iva.length ? "La base" : "El total"} es ${formatCentimos(ref)}: diferencia de ${formatCentimos(Math.abs(d))} (descuentos, portes o algún concepto sin leer)`,
+    });
+  }
+  const suben = cambios.filter((c) => c && c.pct > 0).length;
+  const bajan = cambios.filter((c) => c && c.pct < 0).length;
+  if (suben || bajan) {
+    const n = (k: number, una: string, varias: string) => `${k} ${k === 1 ? una : varias}`;
+    filas.push({
+      etiqueta: "Precios",
+      valor: [suben ? `▲ ${suben}` : "", bajan ? `▼ ${bajan}` : ""].filter(Boolean).join("  "),
+      ok: suben ? null : true,
+      nota: [suben ? n(suben, "concepto sube", "conceptos suben") : "", bajan ? n(bajan, "concepto baja", "conceptos bajan") : ""].filter(Boolean).join(" y ") + " respecto a la última vez (lo ves en cada concepto)",
     });
   }
   if (!filas.length) return null;
