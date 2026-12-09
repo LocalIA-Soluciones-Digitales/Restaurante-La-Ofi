@@ -1,10 +1,12 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Countdown } from "@/components/eventos/Countdown";
 import { Icon } from "@/components/ui/Icon";
+import { PromoGinebraAviso } from "@/components/home/PromoGinebraAviso";
 import { useDialogA11y } from "@/hooks/useDialogA11y";
 import { SITE } from "@/lib/site";
 import cartel from "../../../public/images/promo/tardeo-navidad.webp";
@@ -16,21 +18,26 @@ const ROJO = "#E3342B";
 const TEXTO_COMPARTIR =
   "Tardeo de cuadrillas Pre-Navidad en La Ofi 🎸 Sábado 19 de diciembre, de 17:00 a 23:30, con Edu & Tara (The Art DJ's). Navidad sí, villancicos no.";
 
+type Tardeo = { slug: string; fecha: string; hora: string; fin: string };
+/** Con el evento dado de alta en la base: su ficha y, si quedan plazas, «Apuntarme». */
+type Inscripcion = { verHref: string; reservarHref: string | null };
+
 /**
  * Aviso emergente del Tardeo de cuadrillas Pre-Navidad (sábado 19/12/2026, 17:00–23:30,
- * Edu & Tara · The Art DJ's). Fijo en código, con el cartel del local, porque no pasa por
- * /admin/eventos: si Carlos anuncia un evento desde el panel, ese manda (layout).
- * Sale al entrar, una vez por sesión, y se apaga solo cuando acaba el tardeo.
+ * Edu & Tara · The Art DJ's), vestido como su cartel. Funciona como AvisoEvento (el del
+ * «Vermuteo y tardeo»): sale al entrar, una vez por sesión, nunca al reservar ni en la
+ * ficha del propio evento, y con el evento en la base lleva «Apuntarme» y «Ver el evento».
+ * Cuando el tardeo se acaba, en su lugar sale el pack de ginebra (`ginebraDespues`).
  */
-type Tardeo = { fecha: string; hora: string; fin: string };
-
-export function AvisoTardeo({ tardeo }: { tardeo: Tardeo }) {
+export function AvisoTardeo({ tardeo, inscripcion, ginebraDespues }: { tardeo: Tardeo; inscripcion: Inscripcion | null; ginebraDespues: boolean }) {
   const [abierto, setAbierto] = useState(false);
+  const [acabado, setAcabado] = useState(false);
   const pathname = usePathname();
 
   useEffect(() => {
-    if (Date.now() >= Date.parse(tardeo.fin)) return;
-    if (pathname.includes("/reservar") || pathname.includes("/vinos/encargar")) return;
+    // La página puede venir de caché de antes del tardeo: la hora la manda el navegador.
+    if (Date.now() >= Date.parse(tardeo.fin)) return setAcabado(true);
+    if (pathname.includes(`/eventos/${tardeo.slug}`) || pathname.includes("/reservar") || pathname.includes("/vinos/encargar")) return;
     try {
       if (sessionStorage.getItem(CLAVE) === "1") return;
     } catch {
@@ -46,6 +53,7 @@ export function AvisoTardeo({ tardeo }: { tardeo: Tardeo }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  if (acabado) return ginebraDespues ? <PromoGinebraAviso /> : null;
   if (!abierto) return null;
   const cerrar = () => {
     setAbierto(false);
@@ -55,7 +63,7 @@ export function AvisoTardeo({ tardeo }: { tardeo: Tardeo }) {
       // Sin almacenamiento: volverá a salir al recargar.
     }
   };
-  return <Dialogo tardeo={tardeo} onClose={cerrar} />;
+  return <Dialogo tardeo={tardeo} inscripcion={inscripcion} onClose={cerrar} />;
 }
 
 /** .ics para el calendario del móvil (hora de Madrid). */
@@ -83,8 +91,8 @@ function descargarCalendario() {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function avisarCuadrilla() {
-  const url = window.location.origin;
+async function avisarCuadrilla(ruta: string | null) {
+  const url = `${window.location.origin}${ruta ?? ""}`;
   if (navigator.share) {
     try {
       await navigator.share({ title: "Tardeo de cuadrillas · La Ofi", text: TEXTO_COMPARTIR, url });
@@ -96,7 +104,12 @@ async function avisarCuadrilla() {
   window.open(`https://wa.me/?text=${encodeURIComponent(`${TEXTO_COMPARTIR} ${url}`)}`, "_blank", "noopener,noreferrer");
 }
 
-function Dialogo({ tardeo, onClose }: { tardeo: Tardeo; onClose: () => void }) {
+const boton = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full px-3 font-semibold transition active:scale-[0.98]";
+const botonRojo = "bg-[var(--rojo)] text-white shadow-[0_10px_30px_-10px_rgb(227_52_43/0.8)] hover:brightness-110";
+const botonLinea = "border border-white/25 hover:border-crema hover:bg-white/5";
+const enlace = "inline-flex items-center gap-1.5 py-1 underline decoration-crema/25 underline-offset-4 transition hover:text-crema hover:decoration-crema";
+
+function Dialogo({ tardeo, inscripcion, onClose }: { tardeo: Tardeo; inscripcion: Inscripcion | null; onClose: () => void }) {
   const ref = useDialogA11y<HTMLDivElement>(onClose);
 
   const datos: { icono: "calendar" | "clock" | "music" | "pin"; texto: string; href?: string }[] = [
@@ -188,32 +201,42 @@ function Dialogo({ tardeo, onClose }: { tardeo: Tardeo; onClose: () => void }) {
           </div>
 
           <div className="relative grid shrink-0 gap-2 border-t border-white/10 bg-black/40 px-5 pb-4 pt-3 lg:px-10 lg:pb-7 lg:pt-5">
-            <button
-              type="button"
-              onClick={() => void avisarCuadrilla()}
-              className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--rojo)] px-5 font-semibold text-white shadow-[0_10px_30px_-10px_rgb(227_52_43/0.8)] transition hover:brightness-110 active:scale-[0.98]"
-            >
-              <Icon name="whatsapp" className="h-4 w-4" />
-              Avisar a la cuadrilla
-            </button>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={descargarCalendario}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-white/20 px-3 text-sm font-semibold transition hover:border-crema hover:bg-white/5"
-              >
-                <Icon name="calendar" className="h-4 w-4" />
-                Calendario
+            {inscripcion ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                {inscripcion.reservarHref ? (
+                  <Link href={inscripcion.reservarHref} onClick={onClose} className={`${boton} ${botonRojo}`}>
+                    <Icon name="users" className="h-4 w-4" />
+                    Apuntarme
+                  </Link>
+                ) : null}
+                <Link href={inscripcion.verHref} onClick={onClose} className={`${boton} ${botonLinea} ${inscripcion.reservarHref ? "" : "col-span-2"}`}>
+                  <span className="whitespace-nowrap">Ver el evento</span>
+                  <Icon name="arrow" className="hidden h-4 w-4 sm:block" />
+                </Link>
+              </div>
+            ) : (
+              <button type="button" onClick={() => void avisarCuadrilla(null)} className={`${boton} ${botonRojo}`}>
+                <Icon name="whatsapp" className="h-4 w-4" />
+                Avisar a la cuadrilla
               </button>
-              <a
-                href={SITE.maps.directions}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-white/20 px-3 text-sm font-semibold transition hover:border-crema hover:bg-white/5"
-              >
-                <Icon name="pin" className="h-4 w-4" />
-                Cómo llegar
-              </a>
+            )}
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm text-crema/70">
+              {inscripcion ? (
+                <button type="button" onClick={() => void avisarCuadrilla(inscripcion.verHref)} className={enlace}>
+                  <Icon name="whatsapp" className="h-3.5 w-3.5" />
+                  Avisar a la cuadrilla
+                </button>
+              ) : null}
+              <button type="button" onClick={descargarCalendario} className={enlace}>
+                <Icon name="calendar" className="h-3.5 w-3.5" />
+                Al calendario
+              </button>
+              {inscripcion ? null : (
+                <a href={SITE.maps.directions} target="_blank" rel="noopener noreferrer" className={enlace}>
+                  <Icon name="pin" className="h-3.5 w-3.5" />
+                  Cómo llegar
+                </a>
+              )}
             </div>
           </div>
         </div>

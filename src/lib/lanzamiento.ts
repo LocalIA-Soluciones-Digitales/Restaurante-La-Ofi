@@ -31,16 +31,20 @@ export const conCavaDeRegalo = (totalCentimos: number) => CAVA_DE_REGALO !== nul
  * Pack de Navidad (PromoGinebraAviso, emergente al entrar en la web): ginebra Le Tribute
  * con 6 tónicas, 20 unidades. Sin venta online: se reserva por teléfono o WhatsApp y se
  * paga al recogerlo; el stock lo lleva el local a mano (ver /admin/reservas). A false en
- * cuanto se agoten. Apagado el 09/12/2026: el aviso de entrada pasa al tardeo de Navidad.
+ * cuanto se agoten. Hasta el 19/12/2026 cede el sitio al tardeo (TARDEO_NAVIDAD): sale en
+ * cuanto este se acaba, sin tocar nada.
  */
-export const PACK_GINEBRA = false;
+export const PACK_GINEBRA = true;
 
 /**
  * Tardeo de cuadrillas Pre-Navidad (AvisoTardeo, emergente al entrar en la web): sábado
- * 19/12/2026 de 17:00 a 23:30 con Edu & Tara (The Art DJ's). Se apaga solo al acabar
- * (`fin`); a null, fuera ya. Si se anuncia un evento desde /admin/eventos, ese manda.
+ * 19/12/2026 de 17:00 a 23:30 con Edu & Tara (The Art DJ's). Es un evento normal de
+ * /admin/eventos (migración 20261209100000, mismo `slug`): con él, «Apuntarme» y su ficha;
+ * «Anunciar» en el panel lo enciende y apaga. Sin el evento en la base, sale igual, sin
+ * inscripción. Se apaga solo al acabar (`fin`) y deja paso al pack de ginebra. A null, fuera.
  */
-export const TARDEO_NAVIDAD: { fecha: string; hora: string; fin: string } | null = {
+export const TARDEO_NAVIDAD: { slug: string; fecha: string; hora: string; fin: string } | null = {
+  slug: "tardeo-de-cuadrillas-2026-12-19",
   fecha: "2026-12-19",
   hora: "17:00",
   fin: "2026-12-19T23:30:00+01:00",

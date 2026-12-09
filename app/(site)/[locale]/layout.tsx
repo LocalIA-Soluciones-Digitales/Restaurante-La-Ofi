@@ -78,6 +78,7 @@ export default async function LocaleLayout({
   );
   const horario = IS_DEMO ? null : resolverHorario(horarioBd, cierres);
   const aviso = eventoParaAviso(eventos);
+  const tardeo = tardeoParaAviso(eventos);
 
   // Mientras reservar mesa es «Próximamente», el botón principal lleva a pedir para llevar.
   const cta = PROXIMAMENTE.reservas
@@ -116,21 +117,47 @@ export default async function LocaleLayout({
         </main>
         <Footer locale={locale} items={items} />
         <ReservarFlotante href={cta.href} label={cta.largo} />
-        {aviso ? (
+        {tardeo ? (
+          <AvisoTardeo
+            tardeo={tardeo.config}
+            inscripcion={
+              tardeo.evento
+                ? {
+                    verHref: href(locale, `/eventos/${tardeo.evento.slug}`),
+                    reservarHref: tardeo.evento.estado === "proximo" ? href(locale, `/reservar?espacio=evento&evento=${tardeo.evento.slug}`) : null,
+                  }
+                : null
+            }
+            ginebraDespues={PACK_GINEBRA}
+          />
+        ) : aviso ? (
           <AvisoEvento
             evento={aviso}
             verHref={href(locale, `/eventos/${aviso.slug}`)}
             reservarHref={href(locale, `/reservar?espacio=evento&evento=${aviso.slug}`)}
             agendaHref={href(locale, "/eventos")}
           />
-        ) : TARDEO_NAVIDAD && Date.now() < Date.parse(TARDEO_NAVIDAD.fin) ? (
-          <AvisoTardeo tardeo={TARDEO_NAVIDAD} />
         ) : PACK_GINEBRA ? (
           <PromoGinebraAviso />
         ) : null}
       </body>
     </html>
   );
+}
+
+/**
+ * El Tardeo de Navidad (TARDEO_NAVIDAD) con su aviso propio, con el cartel del local. Si su
+ * evento está en la base, manda el panel: sale mientras siga «Anunciado» (y con él,
+ * «Apuntarme»); si aún no está (migración sin aplicar), sale igual, sin inscripción. Que
+ * se haya acabado lo mira AvisoTardeo en el navegador (la página puede venir de caché):
+ * entonces enseña el pack de ginebra.
+ */
+function tardeoParaAviso(eventos: Evento[] | null) {
+  const config = TARDEO_NAVIDAD;
+  if (!config || Date.now() >= Date.parse(config.fin)) return null;
+  const evento = (eventos ?? []).find((e) => e.slug === config.slug) ?? null;
+  if (evento && !(evento.aviso_web === true && (evento.estado === "proximo" || evento.estado === "agotado"))) return null;
+  return { config, evento };
 }
 
 /**
