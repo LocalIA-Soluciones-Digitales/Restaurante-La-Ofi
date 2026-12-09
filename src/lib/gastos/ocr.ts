@@ -1169,6 +1169,22 @@ export function alinearColumnas(lineas: LineaLeida[], cajas: OcrCaja[]): LineaLe
   // Con las columnas ya sabidas, una línea que no se encontró en ellas no se
   // busca por toda la hoja (saldría en una columna que no es la suya).
   if (usadas.length) for (const l of salida) l.pos ??= {};
+  // El concepto no salta columnas de números: lo que queda al otro lado de una
+  // (la unidad, «KG», «UNI», «BARQ»…) no es el concepto. Vale también cuando la
+  // cantidad va antes del concepto (Condor).
+  if (usadas.length)
+    for (const l of salida) {
+      if (!l.pos?.nombre?.length) continue;
+      const centro = (r: Rect) => r[0] + r[2] / 2;
+      const principal = [...l.pos.nombre].sort((a, b) => b[2] - a[2])[0]!;
+      const nombre = l.pos.nombre.filter((r) => {
+        const y = r[1] + r[3] / 2;
+        const [a, b] = [centro(principal), centro(r)].sort((m, n) => m - n) as [number, number];
+        return !usadas.some((col) => col(y) > a && col(y) < b);
+      });
+      l.pos = { ...l.pos, nombre };
+      if (!nombre.length) delete l.pos.nombre;
+    }
   return salida;
 }
 
