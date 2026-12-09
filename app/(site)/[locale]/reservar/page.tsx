@@ -56,6 +56,8 @@ export default async function ReservarPage({ params, searchParams }: Props) {
   // Llegando desde un evento (aviso, agenda): no es reservar mesa, es apuntarse.
   const aEvento = espacio === "evento" && reservables.length > 0;
   const pronto = PROXIMAMENTE.reservas && !aEvento;
+  // Apuntarse a un evento: solo el título, el formulario y, al final, el teléfono.
+  const soloFormulario = aEvento && online;
   // Cada plato con su ficha completa, la misma de /carta (fotos, ingredientes,
   // alérgenos, nutrición): al tocarlo se abre igual que allí. Solo la carta real:
   // los platos de ejemplo no existen en la base y no se podrían reservar. El del
@@ -73,15 +75,15 @@ export default async function ReservarPage({ params, searchParams }: Props) {
 
   return (
     <div className="bg-crema pb-20 pt-24 sm:pb-28 lg:pt-32">
-      <div className="container-wide grid gap-12 lg:grid-cols-12 lg:gap-16">
+      <div className={`container-wide grid lg:grid-cols-12 lg:gap-16 ${soloFormulario ? "gap-6" : "gap-12"}`}>
         <div className="lg:sticky lg:top-28 lg:col-span-4 lg:self-start">
           <p className="kicker text-brasa">{aEvento ? "Eventos" : "Reservas"}</p>
           <h1 id="reservar-title" className="t-display mt-4 text-carbon">
             {aEvento ? "Apúntate al evento" : "Reserva tu mesa"}
           </h1>
-          <p className="lead mt-5">
+          <p className={soloFormulario ? "mt-3 text-carbon-muted" : "lead mt-5"}>
             {aEvento && online
-              ? "Dinos cuántos vais a venir y lo preparamos para que estéis a gusto."
+              ? "Dinos cuántos vais a venir y lo preparamos."
               : pronto
               ? "Comedor, terraza o El Despacho. Muy pronto, desde aquí; mientras tanto, llámanos y te la guardamos."
               : online
@@ -89,47 +91,51 @@ export default async function ReservarPage({ params, searchParams }: Props) {
               : "Comedor, terraza o El Despacho. Llámanos y te confirmamos al momento."}
           </p>
 
-          <div className="mt-8 border-y border-tinta-line py-6">
-            <p className="text-sm text-carbon-muted">{online && !pronto ? "¿Prefieres llamar?" : "Reservas por teléfono"}</p>
-            <a href={SITE.phone.href} className="mt-1 inline-flex items-center gap-3 font-display text-4xl tabular-nums text-carbon hover:text-brasa">
-              <Icon name="phone" className="h-6 w-6 text-brasa" />
-              {SITE.phone.display}
-            </a>
-            <div className="mt-4">
-              <EstadoAhora semana={horario.semana} cierres={horario.cierres} inicial={estadoAhora(horario.semana, ahora, horario.cierres)} className="text-carbon" />
-              <p className="mt-1 text-sm text-carbon-muted">
-                <HorarioHoy
-                  semana={horario.semana}
-                  cierres={horario.cierres}
-                  inicial={horarioDeHoy(horario.semana, ahora, horario.cierres)}
-                  prefijo="Hoy: "
-                  sinDato="Hoy: consulta el horario por teléfono"
-                />
-              </p>
+          {soloFormulario ? null : (
+            <>
+            <div className="mt-8 border-y border-tinta-line py-6">
+              <p className="text-sm text-carbon-muted">{online && !pronto ? "¿Prefieres llamar?" : "Reservas por teléfono"}</p>
+              <a href={SITE.phone.href} className="mt-1 inline-flex items-center gap-3 font-display text-4xl tabular-nums text-carbon hover:text-brasa">
+                <Icon name="phone" className="h-6 w-6 text-brasa" />
+                {SITE.phone.display}
+              </a>
+              <div className="mt-4">
+                <EstadoAhora semana={horario.semana} cierres={horario.cierres} inicial={estadoAhora(horario.semana, ahora, horario.cierres)} className="text-carbon" />
+                <p className="mt-1 text-sm text-carbon-muted">
+                  <HorarioHoy
+                    semana={horario.semana}
+                    cierres={horario.cierres}
+                    inicial={horarioDeHoy(horario.semana, ahora, horario.cierres)}
+                    prefijo="Hoy: "
+                    sinDato="Hoy: consulta el horario por teléfono"
+                  />
+                </p>
+              </div>
             </div>
-          </div>
 
-          <ul className="mt-6 grid gap-3 text-[0.95rem] text-carbon">
-            <li className="flex gap-3">
-              <Icon name="users" className="mt-0.5 h-5 w-5 shrink-0 text-brasa" />
-              Grupos, comidas de empresa y celebraciones: dinos cuántos sois y qué necesitáis.
-            </li>
-            <li className="flex gap-3">
-              <Icon name="briefcase" className="mt-0.5 h-5 w-5 shrink-0 text-brasa" />
-              El Despacho, comedor privado de hasta 30 personas: se reserva por personas y se come de carta.
-            </li>
-            <li className="flex gap-3">
-              <Icon name="car" className="mt-0.5 h-5 w-5 shrink-0 text-brasa" />
-              Edificio 502 del Parque Tecnológico, con aparcamiento para 220 coches.
-            </li>
-          </ul>
+            <ul className="mt-6 grid gap-3 text-[0.95rem] text-carbon">
+              <li className="flex gap-3">
+                <Icon name="users" className="mt-0.5 h-5 w-5 shrink-0 text-brasa" />
+                Grupos, comidas de empresa y celebraciones: dinos cuántos sois y qué necesitáis.
+              </li>
+              <li className="flex gap-3">
+                <Icon name="briefcase" className="mt-0.5 h-5 w-5 shrink-0 text-brasa" />
+                El Despacho, comedor privado de hasta 30 personas: se reserva por personas y se come de carta.
+              </li>
+              <li className="flex gap-3">
+                <Icon name="car" className="mt-0.5 h-5 w-5 shrink-0 text-brasa" />
+                Edificio 502 del Parque Tecnológico, con aparcamiento para 220 coches.
+              </li>
+            </ul>
 
-          {SITE.whatsapp ? (
-            <a href={SITE.whatsapp.href} target="_blank" rel="noopener noreferrer" className="btn-secondary mt-8">
-              <Icon name="whatsapp" className="h-4 w-4" />
-              WhatsApp
-            </a>
-          ) : null}
+            {SITE.whatsapp ? (
+              <a href={SITE.whatsapp.href} target="_blank" rel="noopener noreferrer" className="btn-secondary mt-8">
+                <Icon name="whatsapp" className="h-4 w-4" />
+                WhatsApp
+              </a>
+            ) : null}
+            </>
+          )}
         </div>
 
         <div className="min-w-0 lg:col-span-8">
@@ -218,6 +224,15 @@ export default async function ReservarPage({ params, searchParams }: Props) {
               </figcaption>
             </figure>
           )}
+          {soloFormulario ? (
+            <p className="mt-6 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-sm text-carbon-muted">
+              ¿Prefieres llamar?
+              <a href={SITE.phone.href} className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-carbon underline decoration-carbon/30 underline-offset-4 hover:text-brasa">
+                <Icon name="phone" className="h-3.5 w-3.5 text-brasa" />
+                {SITE.phone.display}
+              </a>
+            </p>
+          ) : null}
         </div>
       </div>
     </div>
