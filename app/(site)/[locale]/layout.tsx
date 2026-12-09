@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Figtree, Fraunces } from "next/font/google";
 import { notFound } from "next/navigation";
 import { AvisoEvento, type AvisoEventoDatos } from "@/components/eventos/AvisoEvento";
+import { AvisoTardeo } from "@/components/home/AvisoTardeo";
 import { PromoGinebraAviso } from "@/components/home/PromoGinebraAviso";
 import { Footer } from "@/components/layout/Footer";
 import { Header } from "@/components/layout/Header";
@@ -12,7 +13,7 @@ import { getDictionary } from "@/i18n/dictionaries";
 import { IS_DEMO, SITE_URL } from "@/lib/env";
 import { resolverHorario } from "@/lib/horario";
 import { ENABLED_LOCALES, HTML_LANG, href, isEnabledLocale } from "@/lib/i18n";
-import { PACK_GINEBRA, PROXIMAMENTE } from "@/lib/lanzamiento";
+import { PACK_GINEBRA, PROXIMAMENTE, TARDEO_NAVIDAD } from "@/lib/lanzamiento";
 import { restaurantJsonLd } from "@/lib/restaurant/jsonld";
 import { getCierres, getEventos, getHorario } from "@/lib/restaurant/queries";
 import type { Evento } from "@/lib/restaurant/types";
@@ -122,6 +123,8 @@ export default async function LocaleLayout({
             reservarHref={href(locale, `/reservar?espacio=evento&evento=${aviso.slug}`)}
             agendaHref={href(locale, "/eventos")}
           />
+        ) : TARDEO_NAVIDAD && Date.now() < Date.parse(TARDEO_NAVIDAD.fin) ? (
+          <AvisoTardeo tardeo={TARDEO_NAVIDAD} />
         ) : PACK_GINEBRA ? (
           <PromoGinebraAviso />
         ) : null}

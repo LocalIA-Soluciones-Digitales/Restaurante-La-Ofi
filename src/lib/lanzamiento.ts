@@ -31,9 +31,20 @@ export const conCavaDeRegalo = (totalCentimos: number) => CAVA_DE_REGALO !== nul
  * Pack de Navidad (PromoGinebraAviso, emergente al entrar en la web): ginebra Le Tribute
  * con 6 tónicas, 20 unidades. Sin venta online: se reserva por teléfono o WhatsApp y se
  * paga al recogerlo; el stock lo lleva el local a mano (ver /admin/reservas). A false en
- * cuanto se agoten.
+ * cuanto se agoten. Apagado el 09/12/2026: el aviso de entrada pasa al tardeo de Navidad.
  */
-export const PACK_GINEBRA = true;
+export const PACK_GINEBRA = false;
+
+/**
+ * Tardeo de cuadrillas Pre-Navidad (AvisoTardeo, emergente al entrar en la web): sábado
+ * 19/12/2026 de 17:00 a 23:30 con Edu & Tara (The Art DJ's). Se apaga solo al acabar
+ * (`fin`); a null, fuera ya. Si se anuncia un evento desde /admin/eventos, ese manda.
+ */
+export const TARDEO_NAVIDAD: { fecha: string; hora: string; fin: string } | null = {
+  fecha: "2026-12-19",
+  hora: "17:00",
+  fin: "2026-12-19T23:30:00+01:00",
+};
 
 /** Lo que llega después, con el mismo texto en /reservar, /pedir y los vídeos. */
 export const LLEGA_PRONTO: { icono: "calendar" | "briefcase" | "bag" | "card"; titulo: string; texto: string }[] = [
