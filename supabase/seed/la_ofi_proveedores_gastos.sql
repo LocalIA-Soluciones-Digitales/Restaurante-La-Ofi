@@ -27,7 +27,7 @@ begin
       ('Gutiérrez-Angulo S.L.', 'B16748725', 'otros', array['gutierrez angulo, s.l', 'gutierrez angulo, s.l.']),
       ('Euskodis, S.L.U.', 'B48765176', 'bebida', array['euskodis, s.lul', 'euskodis, s.l.u.']),
       ('Enarlax Solutions S.L.', 'B95820056', 'limpieza', array['enarlax solutions s.l.', 'nx solutions']),
-      ('Iparcoffee 2008 S.L.', null, 'bebida', array['iparcoffee']),
+      ('Iparcoffee 2008 S.L.', 'B75019281', 'bebida', array['iparcoffee']),
       ('Zubillaga', 'B95184453', 'comida', array['zubillaga']),
       ('Ibéricos C.R. S.L.', 'B24926719', 'comida', array['ibericos c.r.', 'ibericos c.r sl']),
       ('Albe Cantábrico, S.L.U.', 'B74071044', 'comida', array['albe cantabrico, slu']),

@@ -90,6 +90,16 @@ describe("gastos", () => {
     expect(gastos.find((g) => g.numero === "A614061336")).toMatchObject({ proveedor: "Euskodis, S.L.U.", cif: "B48765176", categoria: "bebida" });
   });
 
+  it("guarda las marcas rehechas al editar sin perder el resto de la lectura", async () => {
+    const g = await guardar({ proveedor: "Makro", numero: "M-1", total_centimos: 500, ocr_lectura: { tipo: "ticket", ms: 900, marcas: { v: 1, m: [["total", 1, 1, 1, 1]] } } });
+    const nuevas = { v: 1, m: [["producto", 10, 20, 30, 40]] };
+    await guardar({ id: g.id, proveedor: "Makro", numero: "M-1", total_centimos: 500, ocr_marcas: nuevas });
+    expect(await admin("laofi_admin_gasto_marcas", g.id)).toEqual(nuevas);
+    // Editar sin marcas nuevas no las borra.
+    await guardar({ id: g.id, proveedor: "Makro", numero: "M-1", total_centimos: 600 });
+    expect(await admin("laofi_admin_gasto_marcas", g.id)).toEqual(nuevas);
+  });
+
   it("exige rol de gestión y aísla a otros negocios", async () => {
     await t.db.exec(`insert into laofi.staff (user_id, nombre, rol) values ('${STAFF_LAOFI}', 'Dueño', 'admin') on conflict (user_id) do nothing`);
     await expect(

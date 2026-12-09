@@ -3,7 +3,7 @@
 // cantidad, precio, importe). Se calculan al leer la foto, comparando lo que
 // ha entendido leerGasto con la posición de cada palabra. Portado de Arrantza
 // (src/lib/comprasMarcas.ts).
-import { aNumero, normalizarGasto, type GastoLeido, type OcrCaja } from "@/lib/gastos/ocr";
+import { aNumero, leerGasto, normalizarGasto, parecidoNombres, type GastoLeido, type OcrCaja, type OpcionesLectura } from "@/lib/gastos/ocr";
 
 export type TipoMarca = "proveedor" | "cif" | "fecha" | "numero" | "producto" | "cantidad" | "precio" | "importe" | "iva" | "total" | "texto";
 
@@ -142,6 +142,9 @@ export function calcularMarcas(cajas: OcrCaja[], leido: GastoLeido, ancho: numbe
   if (leido.fecha) {
     const [a, m, d] = leido.fecha.split("-").map(Number) as [number, number, number];
     const t = lista.flat().find((k) => {
+      // También al revés, «2026-12-02» (los tickets de AsuaBerri).
+      const iso = k.t.match(/(20\d{2})-(\d{1,2})-(\d{1,2})/);
+      if (iso) return Number(iso[3]) === d && Number(iso[2]) === m && Number(iso[1]) === a;
       const f = k.t.match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})/);
       return f && Number(f[1]) === d && Number(f[2]) === m && Number(f[3]) % 100 === a % 100;
     });
@@ -179,4 +182,40 @@ export function calcularMarcas(cajas: OcrCaja[], leido: GastoLeido, ancho: numbe
   const m: Marca[] = cajas.filter((c) => c.text.trim()).map((c) => ["texto", ...caja(c.x, c.y, c.width, c.height)]);
   for (const [t, k] of tipo) m.push([k, ...caja(t.x, t.y, t.w, t.h)]);
   return { v: 1, m };
+}
+
+/** Lo guardado de un gasto (ya corregido a mano), para volver a colorear su foto. */
+export interface GastoParaMarcar {
+  proveedor: string | null;
+  cif: string | null;
+  numero: string | null;
+  fecha: string | null;
+  total: number | null;
+  iva: { tipo: number; base: number; cuota: number }[];
+  lineas: { texto: string; cantidad: number | null; precio: number | null; importe: number | null }[];
+}
+
+/**
+ * Colorea la foto de un gasto ya guardado con sus datos corregidos: se vuelve a
+ * leer la foto y cada línea guardada toma la posición de la línea leída con el
+ * mismo importe (o, si no, la de nombre más parecido). Así el concepto que
+ * Carlos escribió a mano sale marcado donde está en el papel.
+ */
+export function marcasDeGuardado(cajas: OcrCaja[], guardado: GastoParaMarcar, ancho: number, alto: number, opciones: OpcionesLectura = {}): MarcasGasto {
+  const leido = leerGasto(cajas, opciones);
+  const libres = new Set(leido.lineas.map((_, i) => i));
+  const lineas = guardado.lineas.map((g) => {
+    let k = [...libres].find((i) => g.importe != null && leido.lineas[i]!.importe != null && Math.abs(leido.lineas[i]!.importe! - g.importe) < 0.011);
+    if (k == null) {
+      let mejor = 0.5;
+      for (const i of libres) {
+        const p = parecidoNombres(leido.lineas[i]!.texto, g.texto);
+        if (p >= mejor) [mejor, k] = [p, i];
+      }
+    }
+    if (k == null) return { ...g, estado: "ok" as const };
+    libres.delete(k);
+    return { ...g, estado: "ok" as const, pos: leido.lineas[k]!.pos };
+  });
+  return calcularMarcas(cajas, { ...leido, ...guardado, tipo: leido.tipo, categoria: leido.categoria, lineas }, ancho, alto);
 }
