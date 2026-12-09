@@ -8,6 +8,7 @@ import { Countdown } from "@/components/eventos/Countdown";
 import { Icon } from "@/components/ui/Icon";
 import { PromoGinebraAviso } from "@/components/home/PromoGinebraAviso";
 import { useDialogA11y } from "@/hooks/useDialogA11y";
+import { formatCentimos } from "@/lib/format";
 import { SITE } from "@/lib/site";
 import cartel from "../../../public/images/promo/tardeo-navidad.webp";
 
@@ -29,7 +30,20 @@ type Inscripcion = { verHref: string; reservarHref: string | null };
  * ficha del propio evento, y con el evento en la base lleva «Apuntarme» y «Ver el evento».
  * Cuando el tardeo se acaba, en su lugar sale el pack de ginebra (`ginebraDespues`).
  */
-export function AvisoTardeo({ tardeo, inscripcion, ginebraDespues }: { tardeo: Tardeo; inscripcion: Inscripcion | null; ginebraDespues: boolean }) {
+export function AvisoTardeo({
+  tardeo,
+  anunciado,
+  precioCentimos,
+  inscripcion,
+  ginebraDespues,
+}: {
+  tardeo: Tardeo;
+  /** false: quitado el «Anunciar» en el panel. No sale, pero tampoco la ginebra hasta que acabe. */
+  anunciado: boolean;
+  precioCentimos: number | null;
+  inscripcion: Inscripcion | null;
+  ginebraDespues: boolean;
+}) {
   const [abierto, setAbierto] = useState(false);
   const [acabado, setAcabado] = useState(false);
   const pathname = usePathname();
@@ -37,6 +51,7 @@ export function AvisoTardeo({ tardeo, inscripcion, ginebraDespues }: { tardeo: T
   useEffect(() => {
     // La página puede venir de caché de antes del tardeo: la hora la manda el navegador.
     if (Date.now() >= Date.parse(tardeo.fin)) return setAcabado(true);
+    if (!anunciado) return;
     if (pathname.includes(`/eventos/${tardeo.slug}`) || pathname.includes("/reservar") || pathname.includes("/vinos/encargar")) return;
     try {
       if (sessionStorage.getItem(CLAVE) === "1") return;
@@ -63,7 +78,7 @@ export function AvisoTardeo({ tardeo, inscripcion, ginebraDespues }: { tardeo: T
       // Sin almacenamiento: volverá a salir al recargar.
     }
   };
-  return <Dialogo tardeo={tardeo} inscripcion={inscripcion} onClose={cerrar} />;
+  return <Dialogo tardeo={tardeo} precioCentimos={precioCentimos} inscripcion={inscripcion} onClose={cerrar} />;
 }
 
 /** .ics para el calendario del móvil (hora de Madrid). */
@@ -109,14 +124,26 @@ const botonRojo = "bg-[var(--rojo)] text-white shadow-[0_10px_30px_-10px_rgb(227
 const botonLinea = "border border-white/25 hover:border-crema hover:bg-white/5";
 const enlace = "inline-flex items-center gap-1.5 py-1 underline decoration-crema/25 underline-offset-4 transition hover:text-crema hover:decoration-crema";
 
-function Dialogo({ tardeo, inscripcion, onClose }: { tardeo: Tardeo; inscripcion: Inscripcion | null; onClose: () => void }) {
+function Dialogo({
+  tardeo,
+  precioCentimos,
+  inscripcion,
+  onClose,
+}: {
+  tardeo: Tardeo;
+  precioCentimos: number | null;
+  inscripcion: Inscripcion | null;
+  onClose: () => void;
+}) {
   const ref = useDialogA11y<HTMLDivElement>(onClose);
 
-  const datos: { icono: "calendar" | "clock" | "music" | "pin"; texto: string; href?: string }[] = [
+  const precio = precioCentimos === null ? null : precioCentimos === 0 ? "Entrada libre" : formatCentimos(precioCentimos);
+  const datos: { icono: "calendar" | "clock" | "music" | "pin" | "tag"; texto: string; href?: string }[] = [
     { icono: "calendar", texto: "Sábado 19 de diciembre" },
     { icono: "clock", texto: "De 17:00 a 23:30" },
     { icono: "music", texto: "Edu & Tara · The Art DJ's" },
     { icono: "pin", texto: "La Ofi · Edificio 502", href: SITE.maps.directions },
+    ...(precio ? [{ icono: "tag" as const, texto: precio }] : []),
   ];
 
   return (

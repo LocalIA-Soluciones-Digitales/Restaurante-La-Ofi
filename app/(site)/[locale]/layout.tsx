@@ -117,9 +117,11 @@ export default async function LocaleLayout({
         </main>
         <Footer locale={locale} items={items} />
         <ReservarFlotante href={cta.href} label={cta.largo} />
-        {tardeo ? (
+        {tardeo && (tardeo.anunciado || !aviso) ? (
           <AvisoTardeo
             tardeo={tardeo.config}
+            anunciado={tardeo.anunciado}
+            precioCentimos={tardeo.evento?.precio_centimos ?? null}
             inscripcion={
               tardeo.evento
                 ? {
@@ -148,16 +150,17 @@ export default async function LocaleLayout({
 /**
  * El Tardeo de Navidad (TARDEO_NAVIDAD) con su aviso propio, con el cartel del local. Si su
  * evento está en la base, manda el panel: sale mientras siga «Anunciado» (y con él,
- * «Apuntarme»); si aún no está (migración sin aplicar), sale igual, sin inscripción. Que
- * se haya acabado lo mira AvisoTardeo en el navegador (la página puede venir de caché):
+ * «Apuntarme»); si aún no está, sale igual, sin inscripción. Hasta que se acabe, el pack de
+ * ginebra no sale aunque Carlos le quite el «Anunciar» (sin aviso, o el de otro evento).
+ * Que se haya acabado lo mira AvisoTardeo en el navegador (la página puede venir de caché):
  * entonces enseña el pack de ginebra.
  */
 function tardeoParaAviso(eventos: Evento[] | null) {
   const config = TARDEO_NAVIDAD;
   if (!config || Date.now() >= Date.parse(config.fin)) return null;
   const evento = (eventos ?? []).find((e) => e.slug === config.slug) ?? null;
-  if (evento && !(evento.aviso_web === true && (evento.estado === "proximo" || evento.estado === "agotado"))) return null;
-  return { config, evento };
+  const anunciado = !evento || (evento.aviso_web === true && (evento.estado === "proximo" || evento.estado === "agotado"));
+  return { config, evento, anunciado };
 }
 
 /**
