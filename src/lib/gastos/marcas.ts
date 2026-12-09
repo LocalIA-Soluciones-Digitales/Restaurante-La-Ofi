@@ -3,7 +3,7 @@
 // cantidad, precio, importe). Se calculan al leer la foto, comparando lo que
 // ha entendido leerGasto con la posición de cada palabra. Portado de Arrantza
 // (src/lib/comprasMarcas.ts).
-import { aNumero, leerGasto, normalizarGasto, parecidoNombres, type GastoLeido, type LineaLeida, type OcrCaja, type OpcionesLectura } from "@/lib/gastos/ocr";
+import { aNumero, alinearColumnas, leerGasto, normalizarGasto, parecidoNombres, type GastoLeido, type LineaLeida, type OcrCaja, type OpcionesLectura } from "@/lib/gastos/ocr";
 
 export type TipoMarca = "proveedor" | "cif" | "fecha" | "numero" | "producto" | "cantidad" | "precio" | "importe" | "iva" | "total" | "texto";
 
@@ -204,7 +204,7 @@ export interface GastoParaMarcar {
 export function marcasDeGuardado(cajas: OcrCaja[], guardado: GastoParaMarcar, ancho: number, alto: number, opciones: OpcionesLectura = {}): MarcasGasto {
   const leido = leerGasto(cajas, opciones);
   const libres = new Set(leido.lineas.map((_, i) => i));
-  const lineas = guardado.lineas.map((g): LineaLeida => {
+  const emparejadas = guardado.lineas.map((g): LineaLeida => {
     let k = [...libres].find((i) => g.importe != null && leido.lineas[i]!.importe != null && Math.abs(leido.lineas[i]!.importe! - g.importe) < 0.011);
     if (k == null) {
       let mejor = 0.5;
@@ -217,6 +217,8 @@ export function marcasDeGuardado(cajas: OcrCaja[], guardado: GastoParaMarcar, an
     libres.delete(k);
     return { ...g, estado: "ok" as const, pos: leido.lineas[k]!.pos };
   });
+  // Con los datos corregidos, cada uno en su columna, la misma en todas las filas.
+  const lineas = alinearColumnas(emparejadas, cajas);
   // El concepto que el OCR no leyó (Carlos lo escribió a mano): se marca la
   // columna de los conceptos a la altura de sus números, donde está en el papel.
   const nombresLeidos = lineas.flatMap((l) => l.pos?.nombre ?? []);

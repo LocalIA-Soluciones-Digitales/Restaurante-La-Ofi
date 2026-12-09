@@ -925,6 +925,9 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
     });
   }
 
+  // Cada dato de la línea sale de su columna, la misma en todas las filas.
+  r.lineas = alinearColumnas(r.lineas, cajas);
+
   // 5) Total: con IVA desglosado, base + cuotas si ese número aparece; si no,
   // el que acompañe a «total» / «a pagar»; si no, el mayor tras la tabla que
   // quede entre la suma de las líneas y la suma + 21 %.
@@ -1060,6 +1063,113 @@ export function completarConHistorial(r: GastoLeido, anteriores: GastoAnterior[]
   // Solo si lo leído no trae serie propia (un proveedor puede tener varias: «APAS/…» y «APAN/…»).
   if (suya && cola && serieNumero(out.numero) === null) out.numero = `${suya}${cola}`;
   return out;
+}
+
+/**
+ * Las columnas de la tabla, iguales en todas las líneas: la cantidad, el precio
+ * y el importe se toman de la columna en la que ese dato aparece en más líneas
+ * (en Ipardis la cantidad es «Cant. Fra.», aunque el «Peso» coincida en varias
+ * filas), y en cada línea se marca el trozo de esa columna con su valor.
+ */
+export function alinearColumnas(lineas: LineaLeida[], cajas: OcrCaja[]): LineaLeida[] {
+  if (lineas.filter((l) => l.pos).length < 2) return lineas;
+  // Los números sueltos: un trozo del OCR puede juntar varios («1 22,83»); cada
+  // uno ocupa su parte del trozo, según dónde cae en el texto.
+  type Pieza = { valor: number; x: number; y: number; w: number; h: number; cx: number; cy: number };
+  const piezas: Pieza[] = [];
+  for (const c of cajas) {
+    const largo = c.text.length || 1;
+    for (const m of c.text.matchAll(/\S+/g)) {
+      const v = m[0].match(/^-?\d{1,6}(?:[.,'’]\d{1,4})?/);
+      if (!v) continue;
+      const valor = aNumero(v[0]);
+      if (valor == null) continue;
+      const x = c.x + (c.width * m.index!) / largo;
+      const w = (c.width * m[0].length) / largo;
+      piezas.push({ valor, x, y: c.y, w, h: c.height, cx: x + w / 2, cy: c.y + c.height / 2 });
+    }
+  }
+  if (!piezas.length) return lineas;
+  const anchoTipico = piezas.map((p) => p.w).sort((a, b) => a - b)[Math.floor(piezas.length / 2)]!;
+  // Lo que se aparta de su columna un número de la misma columna (alineados a
+  // la derecha o centrados, los centros bailan medio número como mucho).
+  const tolerancia = Math.max(12, anchoTipico * 0.6);
+  const igual = (a: number, b: number | null) => b != null && Math.abs(a - b) < Math.max(0.006, Math.abs(b) * 0.001);
+
+  // La franja de cada línea: la altura de sus trozos ya situados.
+  const franja = (l: LineaLeida) => {
+    const rs = [l.pos?.importe, l.pos?.precio, l.pos?.cantidad, ...(l.pos?.nombre ?? [])].filter((r): r is Rect => !!r);
+    if (!rs.length) return null;
+    return { cy: rs.reduce((s, r) => s + r[1] + r[3] / 2, 0) / rs.length, h: Math.max(...rs.map((r) => r[3])) };
+  };
+  const franjas = lineas.map(franja);
+  // Lo que puede ocupar cada línea: su franja o, si no se situó, el hueco entre
+  // la línea de arriba y la de abajo.
+  const altoFila = franjas.filter((f) => f).map((f) => f!.h).sort((a, b) => a - b)[0] ?? 20;
+  const hueco = (i: number): [number, number] | null => {
+    const f = franjas[i];
+    if (f) return [f.cy - Math.max(f.h, altoFila) * 0.75, f.cy + Math.max(f.h, altoFila) * 0.75];
+    let arriba: number | null = null;
+    for (let k = i - 1; k >= 0 && arriba == null; k--) if (franjas[k]) arriba = franjas[k]!.cy;
+    let abajo: number | null = null;
+    for (let k = i + 1; k < lineas.length && abajo == null; k++) if (franjas[k]) abajo = franjas[k]!.cy;
+    if (arriba == null && abajo == null) return null;
+    return [arriba != null ? arriba + altoFila * 0.5 : abajo! - altoFila * 4, abajo != null ? abajo - altoFila * 0.5 : arriba! + altoFila * 4];
+  };
+  const huecos = lineas.map((_, i) => hueco(i));
+  const enFila = (i: number) => {
+    const r = huecos[i];
+    return r ? piezas.filter((p) => p.cy >= r[0] && p.cy <= r[1]) : [];
+  };
+  const filas = lineas.map((_, i) => enFila(i));
+  const situadas = lineas.map((l, i) => (franjas[i] ? i : -1)).filter((i) => i >= 0);
+
+  type Columna = (y: number) => number;
+  const usadas: Columna[] = [];
+  const libre = (p: Pieza) => usadas.every((col) => Math.abs(p.cx - col(p.cy)) >= tolerancia);
+  const salida = lineas.map((l) => ({ ...l, pos: l.pos ? { ...l.pos } : undefined }));
+  const rect = (p: Pieza): Rect => [Math.round(p.x), Math.round(p.y), Math.round(p.w), Math.round(p.h)];
+  // Cada dato, su propia columna: primero el importe (la de más a la derecha si
+  // empata, p. ej. con el precio cuando la cantidad es 1), luego precio y cantidad.
+  for (const campo of ["importe", "precio", "cantidad"] as const) {
+    // Los números de cada línea ya situada con su valor, fuera de las columnas tomadas.
+    const opciones = situadas.map((i) => filas[i]!.filter((p) => libre(p) && igual(p.valor, lineas[i]![campo])));
+    // La columna: la que más líneas cruzan con su valor.
+    let ancla: Pieza | null = null;
+    let apoyo: Pieza[] = [];
+    for (const c of opciones.flat()) {
+      const suyos = opciones
+        .map((o) => o.filter((p) => Math.abs(p.cx - c.cx) < tolerancia).sort((a, b) => Math.abs(a.cx - c.cx) - Math.abs(b.cx - c.cx))[0])
+        .filter((p): p is Pieza => !!p);
+      if (suyos.length > apoyo.length || (suyos.length === apoyo.length && campo === "importe" && ancla && c.cx > ancla.cx)) [ancla, apoyo] = [c, suyos];
+    }
+    if (!ancla || apoyo.length < 2) continue;
+    // Recta de la columna (la foto puede estar torcida): x según la altura.
+    const n = apoyo.length;
+    const my = apoyo.reduce((s, p) => s + p.cy, 0) / n;
+    const mx = apoyo.reduce((s, p) => s + p.cx, 0) / n;
+    const syy = apoyo.reduce((s, p) => s + (p.cy - my) ** 2, 0);
+    const pendiente = n >= 3 && syy > 0 ? Math.max(-0.1, Math.min(0.1, apoyo.reduce((s, p) => s + (p.cy - my) * (p.cx - mx), 0) / syy)) : 0;
+    const columna: Columna = (y) => mx + pendiente * (y - my);
+    usadas.push(columna);
+    salida.forEach((l, i) => {
+      const valor = lineas[i]![campo];
+      if (valor == null) return;
+      const p = filas[i]!
+        .filter((k) => igual(k.valor, valor) && Math.abs(k.cx - columna(k.cy)) < tolerancia)
+        .sort((a, b) => Math.abs(a.cx - columna(a.cy)) - Math.abs(b.cx - columna(b.cy)))[0];
+      if (p) l.pos = { ...(l.pos ?? {}), [campo]: rect(p) };
+      // Si en su columna no está ese valor, no se marca en otra columna cualquiera.
+      else if (l.pos?.[campo]) {
+        const [x, y, w, h] = l.pos[campo]!;
+        if (Math.abs(x + w / 2 - columna(y + h / 2)) >= tolerancia) delete l.pos[campo];
+      }
+    });
+  }
+  // Con las columnas ya sabidas, una línea que no se encontró en ellas no se
+  // busca por toda la hoja (saldría en una columna que no es la suya).
+  if (usadas.length) for (const l of salida) l.pos ??= {};
+  return salida;
 }
 
 export function sumaLineas(lineas: { importe: number | null }[]): number {
