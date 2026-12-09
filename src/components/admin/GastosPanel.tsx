@@ -10,7 +10,7 @@ import { borrarGasto, contextoProveedor, documentosEntre, editarProveedorGasto, 
 import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
 import type { DocumentoLeido, EstadoLectura } from "@/lib/gastos/documento";
-import { calcularMarcas, marcasDeGuardado, type MarcasGasto, type TipoMarca } from "@/lib/gastos/marcas";
+import { calcularMarcas, type MarcasGasto, type TipoMarca } from "@/lib/gastos/marcas";
 import { conciliar, juntaAlbaranes, periodoPorDefecto, queCuentan, type DocGasto } from "@/lib/gastos/conciliar";
 import { agruparPaginas } from "@/lib/gastos/lote";
 import {
@@ -107,8 +107,6 @@ export interface Borrador {
   leido?: GastoLeido;
   marcas?: MarcasGasto;
   ms?: number;
-  /** Marcas rehechas al editar («Volver a colorear»): se guardan con el gasto. */
-  marcasNuevas?: boolean;
   /** Para la cola de varias fotos: identifica el borrador y cuántas páginas junta. */
   clave?: string;
   paginas?: number;
@@ -586,7 +584,6 @@ export function EditorGasto({
   const [guardando, setGuardando] = useState(false);
   const [imagen, setImagen] = useState<string | null>(null);
   const [verTexto, setVerTexto] = useState(false);
-  const [coloreando, setColoreando] = useState(false);
   const set = (p: Partial<Borrador>) => setB((x) => ({ ...x, ...p }));
   // El punto de color junto a cada casilla, solo si ese dato está marcado en la foto.
   const marcados = useMemo(() => new Set(b.marcas?.m.map(([k]) => k)), [b.marcas]);
@@ -620,38 +617,6 @@ export function EditorGasto({
 
   const sumaIva = b.iva.reduce((t, i) => ({ base: t.base + (centimos(i.base) ?? 0), cuota: t.cuota + (centimos(i.cuota) ?? 0) }), { base: 0, cuota: 0 });
   const totalC = centimos(b.total);
-
-  // Volver a colorear un gasto guardado: se vuelve a leer su foto y se marcan los datos tal como están (corregidos).
-  const recolorear = async () => {
-    if (!imagen) return;
-    setColoreando(true);
-    setError(null);
-    try {
-      const blob = await (await fetch(imagen)).blob();
-      const { leerDocumento } = await import("@/lib/gastos/documento");
-      const doc = await leerDocumento(new File([blob], "documento.jpg", { type: blob.type || "image/jpeg" }));
-      const num = (t: string) => (t.trim() ? Number(t.replace(/\s|€/g, "").replace(",", ".")) : null);
-      const marcas = marcasDeGuardado(
-        doc.cajas,
-        {
-          proveedor: b.proveedor || null,
-          cif: b.cif || null,
-          numero: b.numero || null,
-          fecha: b.fecha || null,
-          total: num(b.total),
-          iva: b.iva.map((i) => ({ tipo: Number(i.tipo.replace(",", ".")) || 0, base: num(i.base) ?? 0, cuota: num(i.cuota) ?? 0 })),
-          lineas: b.lineas.map((l) => ({ texto: l.texto, cantidad: num(l.cantidad), precio: num(l.precio), importe: num(l.importe) })),
-        },
-        doc.ancho,
-        doc.alto,
-      );
-      set({ marcas, marcasNuevas: true });
-    } catch (e) {
-      setError(e instanceof Error ? `No se ha podido volver a leer la foto: ${e.message}` : "No se ha podido volver a leer la foto.");
-    } finally {
-      setColoreando(false);
-    }
-  };
 
   const guardar = async () => {
     setError(null);
@@ -694,7 +659,6 @@ export function EditorGasto({
       ocr_lectura: b.leido ? { ...lectura, ms: b.ms, marcas: b.marcas ?? null } : null,
       agrupa_desde: agrupa?.desde ?? null,
       agrupa_hasta: agrupa?.hasta ?? null,
-      ocr_marcas: b.marcasNuevas ? (b.marcas ?? null) : undefined,
     };
     try {
       const r = await conLimite(
@@ -738,15 +702,6 @@ export function EditorGasto({
         {imagen ? (
           <div className="lg:sticky lg:top-0 lg:max-h-[78svh] lg:overflow-auto">
             <FotoMarcada src={imagen} marcas={b.marcas ?? null} />
-            {b.id ? (
-              <div className="mt-3 grid gap-1">
-                <button type="button" disabled={coloreando} onClick={recolorear} className={`${botonSecundario} justify-self-start`}>
-                  <Icon name="refresh" className={`h-4 w-4 ${coloreando ? "animate-spin" : ""}`} />
-                  {coloreando ? "Leyendo la foto…" : "Volver a colorear la foto"}
-                </button>
-                <p className="text-xs text-carbon-muted dark:text-crema/60">Vuelve a leer la foto y marca dónde está cada dato de este gasto, ya corregido. Se guarda al darle a Guardar.</p>
-              </div>
-            ) : null}
           </div>
         ) : null}
         <div className="grid content-start gap-4">
