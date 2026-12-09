@@ -3,7 +3,7 @@
 // cantidad, precio, importe). Se calculan al leer la foto, comparando lo que
 // ha entendido leerGasto con la posición de cada palabra. Portado de Arrantza
 // (src/lib/comprasMarcas.ts).
-import { aNumero, leerGasto, normalizarGasto, parecidoNombres, type GastoLeido, type OcrCaja, type OpcionesLectura } from "@/lib/gastos/ocr";
+import { aNumero, leerGasto, normalizarGasto, parecidoNombres, type GastoLeido, type LineaLeida, type OcrCaja, type OpcionesLectura } from "@/lib/gastos/ocr";
 
 export type TipoMarca = "proveedor" | "cif" | "fecha" | "numero" | "producto" | "cantidad" | "precio" | "importe" | "iva" | "total" | "texto";
 
@@ -204,7 +204,7 @@ export interface GastoParaMarcar {
 export function marcasDeGuardado(cajas: OcrCaja[], guardado: GastoParaMarcar, ancho: number, alto: number, opciones: OpcionesLectura = {}): MarcasGasto {
   const leido = leerGasto(cajas, opciones);
   const libres = new Set(leido.lineas.map((_, i) => i));
-  const lineas = guardado.lineas.map((g) => {
+  const lineas = guardado.lineas.map((g): LineaLeida => {
     let k = [...libres].find((i) => g.importe != null && leido.lineas[i]!.importe != null && Math.abs(leido.lineas[i]!.importe! - g.importe) < 0.011);
     if (k == null) {
       let mejor = 0.5;
@@ -217,5 +217,18 @@ export function marcasDeGuardado(cajas: OcrCaja[], guardado: GastoParaMarcar, an
     libres.delete(k);
     return { ...g, estado: "ok" as const, pos: leido.lineas[k]!.pos };
   });
+  // El concepto que el OCR no leyó (Carlos lo escribió a mano): se marca la
+  // columna de los conceptos a la altura de sus números, donde está en el papel.
+  const nombresLeidos = lineas.flatMap((l) => l.pos?.nombre ?? []);
+  if (nombresLeidos.length) {
+    const mediana = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)]!;
+    const x0 = mediana(nombresLeidos.map((r) => r[0]));
+    const x1 = mediana(nombresLeidos.map((r) => r[0] + r[2]));
+    for (const l of lineas) {
+      if (!l.pos || l.pos.nombre?.length || !l.texto.trim()) continue;
+      const ref = [l.pos.cantidad, l.pos.precio, l.pos.importe].filter((r): r is [number, number, number, number] => !!r).sort((a, b) => a[0] - b[0])[0];
+      if (ref && x1 > x0) l.pos = { ...l.pos, nombre: [[x0, ref[1], x1 - x0, ref[3]]] };
+    }
+  }
   return calcularMarcas(cajas, { ...leido, ...guardado, tipo: leido.tipo, categoria: leido.categoria, lineas }, ancho, alto);
 }
