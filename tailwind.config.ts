@@ -97,6 +97,21 @@ const config: Config = {
           "0%": { opacity: "0", transform: "scale(1.06)", filter: "blur(6px)" },
           "100%": { opacity: "1", transform: "scale(1)", filter: "blur(0)" },
         },
+        // Aviso del tardeo: la tarjeta entra como un cartel que se planta delante.
+        "tardeo-in": {
+          "0%": { opacity: "0", transform: "perspective(1200px) translateY(28px) rotateX(10deg) scale(0.94)" },
+          "100%": { opacity: "1", transform: "perspective(1200px) translateY(0) rotateX(0) scale(1)" },
+        },
+        // Reflejo de luz que cruza el cartel y el botón (como un foco), y luego espera.
+        brillo: {
+          "0%": { transform: "translateX(-130%) skewX(-20deg)" },
+          "22%, 100%": { transform: "translateX(230%) skewX(-20deg)" },
+        },
+        // Halo rojo que respira detrás de la tarjeta.
+        latido: {
+          "0%, 100%": { opacity: "0.45", transform: "scale(0.98)" },
+          "50%": { opacity: "0.8", transform: "scale(1.02)" },
+        },
         "fade-in": {
           "0%": { opacity: "0" },
           "100%": { opacity: "1" },
