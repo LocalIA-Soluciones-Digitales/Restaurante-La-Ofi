@@ -67,6 +67,32 @@ export function calcularMarcas(cajas: OcrCaja[], leido: GastoLeido, ancho: numbe
   let desde = 0;
   let ultimaFila = -1;
   for (const l of leido.lineas) {
+    // El lector ya dice de dónde sacó cada parte de la línea (aunque el nombre
+    // se haya completado con la memoria o la hoja vaya doblada): se marca eso.
+    if (l.pos) {
+      const directa = (rc: [number, number, number, number] | undefined, k: TipoMarca) => {
+        if (!rc) return;
+        const [x, y, w, h] = rc;
+        tipo.set({ t: "", x, y, w, h, cy: y + h / 2 }, k);
+      };
+      for (const rc of l.pos.nombre ?? []) directa(rc, "producto");
+      directa(l.pos.cantidad, "cantidad");
+      directa(l.pos.precio, "precio");
+      directa(l.pos.importe, "importe");
+      const ref = l.pos.importe ?? l.pos.precio;
+      if (ref) {
+        const cy = ref[1] + ref[3] / 2;
+        let fila = -1;
+        lista.forEach((f, i) => {
+          if (f.some((t) => Math.abs(t.cy - cy) < t.h * 0.6)) fila = i;
+        });
+        if (fila >= 0) {
+          ultimaFila = Math.max(ultimaFila, fila);
+          desde = Math.max(desde, fila + 1);
+        }
+      }
+      continue;
+    }
     const valores: [TipoMarca, number | null][] = [
       ["cantidad", l.cantidad],
       ["precio", l.precio],

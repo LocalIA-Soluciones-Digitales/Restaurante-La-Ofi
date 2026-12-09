@@ -148,8 +148,10 @@ export function FotoMarcada({ src, marcas }: { src: string; marcas: MarcasGasto 
 
   return (
     <div className="grid gap-3">
-      <div className="relative">
+      {/* En el móvil, la foto recortada (un ticket largo ocuparía toda la pantalla): se toca para verla entera. */}
+      <div className="relative max-h-[40svh] cursor-zoom-in overflow-hidden rounded-xl lg:max-h-none">
         <Lienzo src={src} marcas={marcas} resto={resto} foco={foco} onClick={() => setAmpliada(true)} />
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-noche/50 to-transparent lg:hidden" />
         <button
           type="button"
           onClick={() => setAmpliada(true)}

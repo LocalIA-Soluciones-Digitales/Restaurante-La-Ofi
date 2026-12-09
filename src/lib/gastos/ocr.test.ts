@@ -18,6 +18,9 @@ import {
   type ProveedorMemoria,
 } from "./ocr";
 
+/** Las líneas sin las posiciones en la foto (eso lo prueban las marcas). */
+const sinPos = (lineas: { pos?: unknown }[]) => lineas.map((l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== "pos")));
+
 /**
  * Documento simulado: cada renglón se parte en trozos separados por 2+ espacios
  * (como los devuelve el OCR por cajas), con su posición por columnas.
@@ -97,7 +100,7 @@ describe("leerGasto", () => {
       categoria: "bebida",
       iva: [{ tipo: 10, base: 87.8, cuota: 8.78 }],
     });
-    expect(r.lineas).toEqual([
+    expect(sinPos(r.lineas)).toEqual([
       { texto: "COCA COLA 35CL CAJA", cantidad: 6, precio: 12.5, importe: 75, estado: "ok" },
       { texto: "AGUA MINERAL 1,5L PACK", cantidad: 4, precio: 3.2, importe: 12.8, estado: "ok" },
     ]);
@@ -126,7 +129,7 @@ describe("leerGasto", () => {
 
   it("conserva las filas cuyo nombre no ha leído el OCR si cantidad × precio cuadra", () => {
     const r = leerGasto(doc(["FACTURA 9", "DESCRIPCIÓN  CANT.  PRECIO  IMPORTE", "                   6  12,50  75,00", "VINO RIOJA         4  3,20  12,80", "TOTAL 87,80"]));
-    expect(r.lineas).toEqual([
+    expect(sinPos(r.lineas)).toEqual([
       { texto: "", cantidad: 6, precio: 12.5, importe: 75, estado: "ok" },
       { texto: "VINO RIOJA", cantidad: 4, precio: 3.2, importe: 12.8, estado: "ok" },
     ]);
@@ -134,7 +137,7 @@ describe("leerGasto", () => {
 
   it("deduce el precio si solo se leyeron la cantidad y el importe", () => {
     const r = leerGasto(doc(["FACTURA 9", "DESCRIPCIÓN  CANT.  PRECIO  IMPORTE", "CERVEZA BARRIL 30L  2         178,00", "TOTAL 178,00"]));
-    expect(r.lineas).toEqual([{ texto: "CERVEZA BARRIL 30L", cantidad: 2, precio: 89, importe: 178, estado: "corregida" }]);
+    expect(sinPos(r.lineas)).toEqual([{ texto: "CERVEZA BARRIL 30L", cantidad: 2, precio: 89, importe: 178, estado: "corregida" }]);
   });
 
   it("no toma al restaurante como proveedor", () => {

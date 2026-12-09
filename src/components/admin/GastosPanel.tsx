@@ -617,7 +617,6 @@ export function EditorGasto({
 
   const sumaIva = b.iva.reduce((t, i) => ({ base: t.base + (centimos(i.base) ?? 0), cuota: t.cuota + (centimos(i.cuota) ?? 0) }), { base: 0, cuota: 0 });
   const totalC = centimos(b.total);
-  const descuadre = b.iva.length && totalC != null && Math.abs(sumaIva.base + sumaIva.cuota - totalC) > 2;
 
   const guardar = async () => {
     setError(null);
@@ -708,8 +707,8 @@ export function EditorGasto({
         <div className="grid content-start gap-4">
           {b.leido ? (
             <Aviso tono="info">
-              Leído en el dispositivo{b.ms ? ` en ${(b.ms / 1000).toFixed(1)} s` : ""}. Los colores de la foto marcan de dónde sale cada dato: revísalos y lo que
-              corrijas lo aprende para la próxima vez.
+              Leído{b.ms ? ` en ${(b.ms / 1000).toFixed(1)} s` : ""}. Cada color de la foto es un dato del formulario: revísalos y corrige lo que esté mal, que lo
+              aprende para la próxima vez.
             </Aviso>
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -772,59 +771,109 @@ export function EditorGasto({
 
           {b.tipo === "factura" ? <FacturaMensual b={b} totalC={totalC} onCambio={(agrupa) => set({ agrupa })} /> : null}
 
-          <fieldset className="grid gap-2">
-            <legend className="text-sm font-semibold">
-              <Etiqueta tipo={m("iva")}>Desglose de IVA</Etiqueta>
-            </legend>
+          <section className="grid gap-2" aria-labelledby="iva-titulo">
+            <div>
+              <h3 id="iva-titulo" className="text-sm font-semibold">
+                <Etiqueta tipo={m("iva")}>IVA del documento</Etiqueta>
+              </h3>
+              <p className="text-xs text-carbon-muted dark:text-crema/60">Una fila por cada tipo de IVA: lo que vale sin IVA (base) y el IVA que se paga. Base + IVA = total.</p>
+            </div>
+            {b.iva.length ? (
+              <div className="grid grid-cols-[4.25rem_1fr_1fr_2.75rem] gap-1.5 px-0.5 text-[0.7rem] font-semibold uppercase tracking-wide text-carbon-muted dark:text-crema/55">
+                <span>Tipo</span>
+                <span>Base (sin IVA)</span>
+                <span>IVA</span>
+                <span />
+              </div>
+            ) : null}
             {b.iva.map((i, k) => (
-              <div key={k} className="grid grid-cols-[5rem_1fr_1fr_auto] items-center gap-2">
-                <input aria-label="Tipo de IVA (%)" inputMode="decimal" value={i.tipo} onChange={(e) => ivaCambia(k, { tipo: e.target.value })} className={input} />
-                <input aria-label="Base" placeholder="Base" inputMode="decimal" value={i.base} onChange={(e) => ivaCambia(k, { base: e.target.value })} className={input} />
-                <input aria-label="Cuota" placeholder="Cuota" inputMode="decimal" value={i.cuota} onChange={(e) => ivaCambia(k, { cuota: e.target.value })} className={input} />
+              <div key={k} className="grid grid-cols-[4.25rem_1fr_1fr_2.75rem] items-center gap-1.5">
+                <div className="relative">
+                  <input aria-label="Tipo de IVA (%)" inputMode="decimal" value={i.tipo} onChange={(e) => ivaCambia(k, { tipo: e.target.value })} className={`${input} pr-6 text-center`} />
+                  <span aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-sm text-carbon-muted dark:text-crema/50">%</span>
+                </div>
+                <input aria-label="Base sin IVA" placeholder="0,00" inputMode="decimal" value={i.base} onChange={(e) => ivaCambia(k, { base: e.target.value })} className={`${input} text-right tabular-nums`} />
+                <input aria-label="IVA que se paga" placeholder="0,00" inputMode="decimal" value={i.cuota} onChange={(e) => ivaCambia(k, { cuota: e.target.value })} className={`${input} text-right tabular-nums`} />
                 <button type="button" onClick={() => set({ iva: b.iva.filter((_, x) => x !== k) })} className="grid h-11 w-11 place-items-center rounded-xl border border-carbon/15 dark:border-crema/15">
                   <Icon name="trash" className="h-4 w-4" />
-                  <span className="sr-only">Quitar</span>
+                  <span className="sr-only">Quitar este tipo de IVA</span>
                 </button>
               </div>
             ))}
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => set({ iva: [...b.iva, { tipo: "10", base: "", cuota: "" }] })} className={botonSecundario}>
-                <Icon name="plus" className="h-4 w-4" />
-                Tipo de IVA
-              </button>
-              {descuadre ? <span className="text-sm font-semibold text-terracota">Base + IVA = {formatCentimos(sumaIva.base + sumaIva.cuota)}, no coincide con el total.</span> : null}
-            </div>
-          </fieldset>
+            <button type="button" onClick={() => set({ iva: [...b.iva, { tipo: "10", base: "", cuota: "" }] })} className={`${botonSecundario} justify-self-start`}>
+              <Icon name="plus" className="h-4 w-4" />
+              Añadir tipo de IVA
+            </button>
+          </section>
 
-          <details open={b.lineas.length > 0 && b.lineas.length <= 12} className="grid gap-2">
-            <summary className="cursor-pointer text-sm font-semibold">Líneas ({b.lineas.length})</summary>
-            <div className="mt-2 grid gap-2">
-              {b.lineas.length && b.marcas ? (
-                <div className="grid grid-cols-[minmax(0,1fr)_4.5rem_5.5rem_5.5rem_2.25rem] gap-1.5 text-xs font-semibold text-carbon-muted dark:text-crema/60">
-                  <Etiqueta tipo={m("producto")}>Concepto</Etiqueta>
-                  <Etiqueta tipo={m("cantidad")}>Cant.</Etiqueta>
-                  <Etiqueta tipo={m("precio")}>Precio</Etiqueta>
-                  <Etiqueta tipo={m("importe")}>Importe</Etiqueta>
-                </div>
-              ) : null}
-              {b.lineas.map((l, k) => (
-                <div key={k} className="grid grid-cols-[minmax(0,1fr)_4.5rem_5.5rem_5.5rem_auto] items-center gap-1.5">
-                  <input aria-label="Concepto" value={l.texto} onChange={(e) => lineaCambia(k, { texto: e.target.value })} className={`${input} px-2 text-sm`} />
-                  <input aria-label="Cantidad" inputMode="decimal" value={l.cantidad} onChange={(e) => lineaCambia(k, { cantidad: e.target.value })} className={`${input} px-2 text-sm`} />
-                  <input aria-label="Precio" inputMode="decimal" value={l.precio} onChange={(e) => lineaCambia(k, { precio: e.target.value })} className={`${input} px-2 text-sm`} />
-                  <input aria-label="Importe" inputMode="decimal" value={l.importe} onChange={(e) => lineaCambia(k, { importe: e.target.value })} className={`${input} px-2 text-sm`} />
-                  <button type="button" onClick={() => set({ lineas: b.lineas.filter((_, x) => x !== k) })} className="grid h-11 w-9 place-items-center">
-                    <Icon name="trash" className="h-4 w-4" />
-                    <span className="sr-only">Quitar línea</span>
-                  </button>
-                </div>
-              ))}
-              <button type="button" onClick={() => set({ lineas: [...b.lineas, { texto: "", cantidad: "", precio: "", importe: "" }] })} className={`${botonSecundario} justify-self-start`}>
-                <Icon name="plus" className="h-4 w-4" />
-                Línea
-              </button>
+          <Comprobacion b={b} totalC={totalC} sumaIva={sumaIva} />
+
+          <section className="grid gap-2" aria-labelledby="lineas-titulo">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <h3 id="lineas-titulo" className="text-sm font-semibold">
+                <Etiqueta tipo={m("producto")}>{`Conceptos (${b.lineas.length})`}</Etiqueta>
+              </h3>
+              {b.lineas.length ? <span className="text-xs text-carbon-muted dark:text-crema/60">Lo que corrijas lo aprende</span> : null}
             </div>
-          </details>
+            {b.lineas.length ? (
+              <div className="hidden grid-cols-[minmax(0,1fr)_4.5rem_5.5rem_5.5rem_2.5rem] gap-1.5 px-0.5 text-[0.7rem] font-semibold uppercase tracking-wide text-carbon-muted dark:text-crema/55 sm:grid">
+                <span>Concepto</span>
+                <Etiqueta tipo={m("cantidad")}>Cant.</Etiqueta>
+                <Etiqueta tipo={m("precio")}>Precio</Etiqueta>
+                <Etiqueta tipo={m("importe")}>Importe</Etiqueta>
+                <span />
+              </div>
+            ) : null}
+            <ul className="grid gap-2 sm:gap-1.5">
+              {b.lineas.map((l, k) => {
+                // Cantidad × precio = importe (con 2 céntimos de margen); si no, la línea se resalta para revisarla.
+                const [cant, precio, importe] = [Number(l.cantidad.replace(",", ".")), centimos(l.precio), centimos(l.importe)];
+                const cuadraLinea = !l.cantidad || precio == null || importe == null || !Number.isFinite(cant) || precio === 0 || Math.abs(cant * precio - importe) <= 2;
+                const numero = (campo: "cantidad" | "precio" | "importe", etiqueta: string) => (
+                  <label className="grid gap-0.5">
+                    <span className="text-[0.65rem] font-semibold uppercase tracking-wide text-carbon-muted dark:text-crema/55 sm:sr-only">{etiqueta}</span>
+                    <input
+                      inputMode="decimal"
+                      value={l[campo]}
+                      onChange={(e) => lineaCambia(k, { [campo]: e.target.value })}
+                      className={`${input} px-2 text-right text-sm tabular-nums ${campo === "importe" ? "font-semibold" : ""}`}
+                    />
+                  </label>
+                );
+                return (
+                  <li
+                    key={k}
+                    className={`grid grid-cols-[1fr_1fr_1fr_2.5rem] items-end gap-1.5 rounded-2xl border p-2.5 sm:grid-cols-[minmax(0,1fr)_4.5rem_5.5rem_5.5rem_2.5rem] sm:items-center sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 ${
+                      cuadraLinea ? "border-carbon/10 bg-white dark:border-crema/10 dark:bg-noche-3/40" : "border-terracota/40 bg-terracota-soft/40"
+                    }`}
+                  >
+                    <input
+                      aria-label="Concepto"
+                      placeholder="Concepto sin leer: escríbelo"
+                      value={l.texto}
+                      onChange={(e) => lineaCambia(k, { texto: e.target.value })}
+                      className={`${input} col-span-4 text-sm font-medium sm:col-span-1 ${l.texto.trim() ? "" : "border-dashed"}`}
+                    />
+                    {numero("cantidad", "Cant.")}
+                    {numero("precio", "Precio")}
+                    {numero("importe", "Importe")}
+                    <button
+                      type="button"
+                      onClick={() => set({ lineas: b.lineas.filter((_, x) => x !== k) })}
+                      className="grid h-11 w-10 place-items-center rounded-xl text-carbon-muted hover:bg-arena dark:text-crema/60 dark:hover:bg-noche-3"
+                    >
+                      <Icon name="trash" className="h-4 w-4" />
+                      <span className="sr-only">Quitar este concepto</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <button type="button" onClick={() => set({ lineas: [...b.lineas, { texto: "", cantidad: "", precio: "", importe: "" }] })} className={`${botonSecundario} justify-self-start`}>
+              <Icon name="plus" className="h-4 w-4" />
+              Añadir concepto
+            </button>
+          </section>
 
           <Campo label="Notas">
             <textarea value={b.notas} onChange={(e) => set({ notas: e.target.value })} rows={2} className={`${input} h-auto py-2`} />
@@ -968,6 +1017,65 @@ function FacturaMensual({ b, totalC, onCambio }: { b: Borrador; totalC: number |
           )}
         </>
       ) : null}
+    </section>
+  );
+}
+
+/**
+ * Las cuentas del documento de un vistazo: base + IVA frente al total y lo que
+ * suman los conceptos. En verde si cuadra; si no, cuánto falta o sobra.
+ */
+function Comprobacion({ b, totalC, sumaIva }: { b: Borrador; totalC: number | null; sumaIva: { base: number; cuota: number } }) {
+  if (totalC == null) return null;
+  const lineas = b.lineas.reduce((t, l) => t + (centimos(l.importe) ?? 0), 0);
+  const conIva = sumaIva.base + sumaIva.cuota;
+  const filas: { etiqueta: string; valor: string; ok: boolean | null; nota: string }[] = [];
+  if (b.iva.length) {
+    const d = totalC - conIva;
+    filas.push({
+      etiqueta: "Base + IVA",
+      valor: `${formatCentimos(sumaIva.base)} + ${formatCentimos(sumaIva.cuota)} = ${formatCentimos(conIva)}`,
+      ok: Math.abs(d) <= 2,
+      nota: Math.abs(d) <= 2 ? "Cuadra con el total" : `El total es ${formatCentimos(totalC)}: ${d > 0 ? "faltan" : "sobran"} ${formatCentimos(Math.abs(d))}`,
+    });
+  }
+  if (b.lineas.length) {
+    const ref = b.iva.length ? sumaIva.base : totalC;
+    const d = ref - lineas;
+    filas.push({
+      etiqueta: "Suma de los conceptos",
+      valor: formatCentimos(lineas),
+      ok: Math.abs(d) <= 2 ? true : null,
+      nota:
+        Math.abs(d) <= 2
+          ? b.iva.length
+            ? "Igual que la base sin IVA"
+            : "Igual que el total"
+          : `${b.iva.length ? "La base" : "El total"} es ${formatCentimos(ref)}: diferencia de ${formatCentimos(Math.abs(d))} (descuentos, portes o algún concepto sin leer)`,
+    });
+  }
+  if (!filas.length) return null;
+  return (
+    <section aria-label="Comprobación de las cuentas" className="grid gap-2 rounded-2xl bg-arena/70 p-3 dark:bg-noche-3">
+      {filas.map((f) => (
+        <div key={f.etiqueta} className="flex items-start gap-2.5 text-sm">
+          <span
+            aria-hidden
+            className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[0.7rem] font-bold text-white ${
+              f.ok === true ? "bg-oliva" : f.ok === false ? "bg-terracota" : "bg-ratan"
+            }`}
+          >
+            {f.ok === true ? "✓" : "!"}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap justify-between gap-x-3">
+              <span className="font-semibold">{f.etiqueta}</span>
+              <span className="tabular-nums">{f.valor}</span>
+            </span>
+            <span className={`block text-xs ${f.ok === false ? "font-semibold text-terracota" : "text-carbon-muted dark:text-crema/60"}`}>{f.nota}</span>
+          </span>
+        </div>
+      ))}
     </section>
   );
 }
