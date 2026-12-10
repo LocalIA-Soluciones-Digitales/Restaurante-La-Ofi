@@ -8,7 +8,7 @@ import { Aviso, botonPrimario, botonSecundario, card, input } from "@/components
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { buscarGastosHistorial } from "@/lib/admin/gastos-actions";
 import { conciliar, juntaAlbaranes, queCuentan, type Conciliacion, type DocGasto } from "@/lib/gastos/conciliar";
-import { buscarEnGastos, moverPeriodo, periodo, type GastoIndice, type TipoPeriodo } from "@/lib/gastos/control";
+import { buscarEnGastos, moverPeriodo, noCuadra, periodo, type CuentasGasto, type GastoIndice, type TipoPeriodo } from "@/lib/gastos/control";
 import type { CategoriaGasto } from "@/lib/gastos/ocr";
 import { descargarCsv } from "@/lib/export-csv";
 import { formatCentimos } from "@/lib/format";
@@ -564,8 +564,32 @@ function ListaPorDia({
         return true;
       });
 
+  // Los que no cuadran, arriba y a la vista: sin tener que abrir cada albarán.
+  const mal = gastos.filter((g) => noCuadra(g));
   return (
     <div className="grid gap-3">
+      {mal.length ? (
+        <div role="status" className="grid gap-2 rounded-2xl border border-terracota/30 bg-terracota-soft/50 p-3 text-sm dark:bg-terracota/10">
+          <p className="flex items-center gap-2 font-semibold text-terracota">
+            <span aria-hidden className="grid h-5 w-5 place-items-center rounded-full bg-terracota text-[0.7rem] font-bold text-white">!</span>
+            {mal.length === 1 ? "1 documento no cuadra" : `${mal.length} documentos no cuadran`}: revísalos
+          </p>
+          <ul className="flex flex-wrap gap-1.5">
+            {mal.map((g) => (
+              <li key={g.id}>
+                <button
+                  type="button"
+                  onClick={() => onAbrir(g)}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-terracota/30 bg-white px-3 text-xs font-semibold hover:bg-terracota-soft dark:bg-noche-3"
+                >
+                  {g.proveedor}
+                  {g.numero ? <span className="font-normal text-carbon-muted dark:text-crema/60">nº {g.numero}</span> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {visibles.map(([dia, gs]) => (
         <div key={dia} className={`${card} overflow-hidden`}>
           <div className="flex items-center justify-between gap-2 border-b border-carbon/[0.06] bg-arena/50 px-4 py-2 dark:border-crema/10 dark:bg-noche-3/60">
@@ -596,15 +620,21 @@ function ListaPorDia({
   );
 }
 
-function FilaGasto({ g, onClick, conFecha = false, conciliacion }: { g: GastoIndice; onClick: () => void; conFecha?: boolean; conciliacion?: Conciliacion }) {
+function FilaGasto({ g, onClick, conFecha = false, conciliacion }: { g: GastoIndice & Partial<CuentasGasto>; onClick: () => void; conFecha?: boolean; conciliacion?: Conciliacion }) {
   const junta = juntaAlbaranes(g);
+  const fallo = noCuadra(g);
   return (
-    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-arena/60 dark:hover:bg-noche-3">
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-arena/60 dark:hover:bg-noche-3 ${fallo ? "border-l-4 border-terracota bg-terracota-soft/25 pl-3 dark:bg-terracota/10" : ""}`}
+    >
       <span
-        className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-marino/[0.08] text-marino dark:bg-neon/15 dark:text-neon"
+        className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-xl ${fallo ? "bg-terracota/10 text-terracota" : "bg-marino/[0.08] text-marino dark:bg-neon/15 dark:text-neon"}`}
         aria-hidden="true"
       >
         <Icon name="receipt" className="h-5 w-5" />
+        {fallo ? <span className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-terracota text-[0.6rem] font-bold text-white">!</span> : null}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{g.proveedor}</span>
@@ -631,6 +661,7 @@ function FilaGasto({ g, onClick, conFecha = false, conciliacion }: { g: GastoInd
                 : `No cuadra: ${conciliacion.diferencia > 0 ? "la factura cobra" : "faltan"} ${formatCentimos(Math.abs(conciliacion.diferencia))} ${conciliacion.diferencia > 0 ? "de más" : "en la factura"}`}
           </span>
         ) : null}
+        {fallo ? <span className="mt-0.5 block text-xs font-semibold text-terracota">No cuadra · {fallo}</span> : null}
       </span>
       {g.documento_path ? <Icon name="eye" className="hidden h-4 w-4 shrink-0 opacity-40 sm:block" /> : null}
       <span className={`shrink-0 font-display text-lg tabular-nums ${junta ? "text-carbon-muted line-through decoration-1 dark:text-crema/50" : g.total_centimos < 0 ? "text-oliva" : ""}`}>{formatCentimos(g.total_centimos)}</span>

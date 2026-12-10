@@ -13,6 +13,7 @@ import type { DocumentoLeido, EstadoLectura } from "@/lib/gastos/documento";
 import { calcularMarcas, type MarcasGasto, type TipoMarca } from "@/lib/gastos/marcas";
 import { conciliar, juntaAlbaranes, periodoPorDefecto, queCuentan, type DocGasto } from "@/lib/gastos/conciliar";
 import { agruparPaginas } from "@/lib/gastos/lote";
+import { noCuadra } from "@/lib/gastos/control";
 import { cambioDePrecio, type CambioPrecio } from "@/lib/gastos/precios";
 import {
   completarConHistorial,
@@ -444,6 +445,7 @@ function ListaGastos({ gastos, onEditar }: { gastos: Gasto[]; onEditar: (g: Gast
                 {g.metodo_pago ? ` · ${PAGOS[g.metodo_pago]}` : ""}
                 {juntaAlbaranes(g) ? " · junta albaranes (no suma)" : ""}
               </span>
+              {noCuadra(g) ? <span className="mt-0.5 block text-xs font-semibold text-terracota">! No cuadra · {noCuadra(g)}</span> : null}
             </span>
             {g.documento_path ? <Icon name="eye" className="h-4 w-4 shrink-0 opacity-50" /> : null}
             <span className={`shrink-0 font-display text-lg tabular-nums ${g.total_centimos < 0 ? "text-oliva" : ""}`}>{formatCentimos(g.total_centimos)}</span>

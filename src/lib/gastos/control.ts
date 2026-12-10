@@ -163,3 +163,35 @@ export function aIndice(g: GastoIndice): GastoIndice {
     agrupa_hasta: g.agrupa_hasta ?? null,
   };
 }
+
+/** Lo que hace falta de un gasto para saber si sus cuentas cuadran. */
+export interface CuentasGasto {
+  total_centimos: number;
+  iva?: { base_centimos: number; cuota_centimos: number }[] | null;
+  lineas?: { importe_centimos: number | null }[] | null;
+}
+
+/**
+ * Si las cuentas de un gasto no cuadran (con 2 céntimos de margen): base + IVA
+ * contra el total, y la suma de los conceptos contra la base (o el total, sin
+ * IVA desglosado). Lo mismo que se comprueba al editarlo, para verlo en la lista.
+ * Si cuadra (o no hay con qué comparar), null.
+ */
+export function noCuadra(g: CuentasGasto): string | null {
+  const iva = g.iva ?? [];
+  const lineas = (g.lineas ?? []).filter((l) => l.importe_centimos != null);
+  const base = iva.reduce((t, i) => t + i.base_centimos, 0);
+  const conIva = base + iva.reduce((t, i) => t + i.cuota_centimos, 0);
+  const euros = (c: number) => `${(Math.abs(c) / 100).toFixed(2).replace(".", ",")} €`;
+  if (iva.length && Math.abs(g.total_centimos - conIva) > 2) {
+    const d = g.total_centimos - conIva;
+    return `Base + IVA no da el total: ${d > 0 ? "faltan" : "sobran"} ${euros(d)}`;
+  }
+  if (lineas.length) {
+    const suma = lineas.reduce((t, l) => t + l.importe_centimos!, 0);
+    const ref = iva.length ? base : g.total_centimos;
+    const d = ref - suma;
+    if (Math.abs(d) > 2) return `Los conceptos ${d > 0 ? "no llegan a" : "pasan de"} ${iva.length ? "la base" : "el total"}: ${d > 0 ? "faltan" : "sobran"} ${euros(d)}`;
+  }
+  return null;
+}

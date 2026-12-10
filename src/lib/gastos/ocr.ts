@@ -960,6 +960,13 @@ export function leerGasto(ocr: OcrCaja[], opciones: OpcionesLectura = {}): Gasto
   if (r.total == null && suma > 0 && !r.iva.length) r.total = suma;
   if (r.total != null) r.iva = completarIva(texto, r.iva, r.total);
 
+  // Lo que va fuera de las líneas (descuento pronto pago, servicio, punto
+  // verde, portes…): si explica justo la diferencia con la base, una línea más.
+  if (r.iva.length && r.lineas.length) {
+    const base = redondear(r.iva.reduce((t, i) => t + i.base, 0));
+    r.lineas.push(...ajustesDelPie(cajas, redondear(base - sumaLineas(r.lineas))));
+  }
+
   // El nº repetido más abajo («LISTADO ASUNTOS PENDIENTES» / «NOTA» de Iparcoffee):
   // si difiere en una cifra del de la cabecera, vale el de la tabla, que se lee mejor.
   const repetido = valorDeEtiqueta(cajas, /^nota\s*:?$/i, (t) => (/^\d{8,}$/.test(t.trim()) ? t.trim() : null));
@@ -1188,6 +1195,69 @@ export function alinearColumnas(lineas: LineaLeida[], cajas: OcrCaja[]): LineaLe
       if (!nombre.length) delete l.pos.nombre;
     }
   return salida;
+}
+
+// Cargos y descuentos que van fuera de las líneas, con el nombre con que se apuntan.
+const AJUSTES: [RegExp, string, 1 | -1][] = [
+  [/\b(descuento|dto\.?\s*p\.?\s*pago|pronto\s+pago)\b/i, "Descuento", -1],
+  [/\bbonifica/i, "Bonificación", -1],
+  [/\bservi(cio)?\b/i, "Servicio", 1],
+  [/\bpunto\s+verde\b/i, "Punto verde", 1],
+  [/\b(portes|transporte)\b/i, "Portes", 1],
+  [/\benvases?\b/i, "Envases", 1],
+  [/\becotasa\b/i, "Ecotasa", 1],
+];
+
+/**
+ * Los cargos y descuentos del pie (Emicar: «DESCUENTO % 6,00 · 11,79 €»;
+ * Zubillaga: «Servicio 2,20 · Punto verde 0,09»; Lagun-On: «Servi 1,00») que
+ * explican justo la diferencia entre la base y la suma de las líneas. Si no la
+ * explican exacta, nada: mejor avisar de que no cuadra que inventarse algo.
+ */
+export function ajustesDelPie(cajas: OcrCaja[], diferencia: number): LineaLeida[] {
+  if (Math.abs(diferencia) < 0.05) return [];
+  const importe = /^\s*-?\d{1,5}[.,]\d{2}\s*(€|eur)?\s*$/i;
+  const numeros = cajas.filter((c) => importe.test(c.text));
+  const ocasiones: { texto: string; signo: 1 | -1; etiqueta: OcrCaja; valores: OcrCaja[] }[] = [];
+  for (const c of cajas) {
+    if (c.text.length > 30) continue;
+    const a = AJUSTES.find(([re]) => re.test(c.text));
+    if (!a) continue;
+    const cy = c.y + c.height / 2;
+    // El importe a su derecha en la misma fila, o debajo en su columna.
+    const derecha = numeros
+      .filter((n) => Math.abs(n.y + n.height / 2 - cy) < Math.max(c.height, n.height) * 0.6 && n.x > c.x + c.width * 0.5)
+      .sort((p, q) => p.x - q.x)[0];
+    const debajo = numeros
+      .filter((n) => n.y > cy && n.y + n.height / 2 - cy < c.height * 4 && n.x + n.width / 2 > c.x - c.width * 0.5 && n.x + n.width / 2 < c.x + c.width * 1.5)
+      .sort((p, q) => p.y - q.y)
+      .slice(0, 2);
+    const valores = [...new Set([derecha, ...debajo].filter((n): n is OcrCaja => !!n))];
+    if (valores.length) ocasiones.push({ texto: a[1], signo: a[2], etiqueta: c, valores });
+  }
+  if (!ocasiones.length || ocasiones.length > 8) return [];
+  // La combinación más corta que da justo la diferencia (cada importe, una vez).
+  let mejor: { o: (typeof ocasiones)[number]; v: OcrCaja }[] | null = null;
+  const probar = (i: number, elegidos: { o: (typeof ocasiones)[number]; v: OcrCaja }[], suma: number) => {
+    if (elegidos.length && Math.abs(suma - diferencia) < 0.015 && (!mejor || elegidos.length < mejor.length)) mejor = [...elegidos];
+    if (i >= ocasiones.length) return;
+    probar(i + 1, elegidos, suma);
+    const o = ocasiones[i]!;
+    for (const v of o.valores) {
+      if (elegidos.some((e) => e.v === v)) continue;
+      probar(i + 1, [...elegidos, { o, v }], suma + o.signo * Math.abs(aNumero(v.text.replace(/€|eur/gi, "")) ?? 0));
+    }
+  };
+  probar(0, [], 0);
+  const r4 = (c: OcrCaja): Rect => [Math.round(c.x), Math.round(c.y), Math.round(c.width), Math.round(c.height)];
+  return (mejor ?? ([] as { o: (typeof ocasiones)[number]; v: OcrCaja }[])).map(({ o, v }) => ({
+    texto: o.texto,
+    cantidad: null,
+    precio: null,
+    importe: redondear(o.signo * Math.abs(aNumero(v.text.replace(/€|eur/gi, "")) ?? 0)),
+    estado: "ok" as const,
+    pos: { nombre: [r4(o.etiqueta)], importe: r4(v) },
+  }));
 }
 
 export function sumaLineas(lineas: { importe: number | null }[]): number {

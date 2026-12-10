@@ -55,30 +55,36 @@ export function Etiqueta({ tipo, children }: { tipo?: TipoMarca; children: strin
 }
 
 /** La foto con los recuadros encima: un único SVG escalado con la imagen. */
-function Lienzo({ src, marcas, resto, foco, onClick }: { src: string; marcas: MarcasGasto | null; resto: boolean; foco: TipoMarca | null; onClick?: () => void }) {
+// Sin nada elegido, los recuadros van suaves (solo el borde, fino) para que se
+// lea el papel; el dato elegido en la leyenda sale fuerte y el resto casi se apaga.
+function Lienzo({ src, marcas, resto, foco, onClick }: { src: string; marcas: MarcasGasto | null; resto: boolean; foco: TipoMarca | "ninguno" | null; onClick?: () => void }) {
   const rects = useMemo(
     () =>
-      (marcas?.m ?? [])
-        .filter(([k]) => resto || k !== "texto")
-        .map(([k, x, y, w, h], i) => {
-          const apagado = foco != null && k !== foco;
-          const gris = k === "texto";
-          return (
-            <rect
-              key={i}
-              x={x - 2}
-              y={y - 2}
-              width={w + 4}
-              height={h + 4}
-              fill={gris ? "none" : COLOR_MARCA[k]}
-              fillOpacity={apagado ? 0.04 : 0.2}
-              stroke={COLOR_MARCA[k]}
-              strokeOpacity={apagado ? 0.15 : gris ? 0.6 : 1}
-              strokeWidth={gris ? 1 : 2}
-              vectorEffect="non-scaling-stroke"
-            />
-          );
-        }),
+      foco === "ninguno"
+        ? []
+        : (marcas?.m ?? [])
+            .filter(([k]) => resto || k !== "texto")
+            .map(([k, x, y, w, h], i) => {
+              const elegido = foco != null && k === foco;
+              const apagado = foco != null && k !== foco;
+              const gris = k === "texto";
+              return (
+                <rect
+                  key={i}
+                  x={x - 2}
+                  y={y - 2}
+                  width={w + 4}
+                  height={h + 4}
+                  rx={2}
+                  fill={elegido ? COLOR_MARCA[k] : "none"}
+                  fillOpacity={elegido ? 0.1 : 0}
+                  stroke={COLOR_MARCA[k]}
+                  strokeOpacity={elegido ? 1 : apagado ? 0.12 : gris ? 0.45 : 0.6}
+                  strokeWidth={elegido ? 2.5 : 1.25}
+                  vectorEffect="non-scaling-stroke"
+                />
+              );
+            }),
     [marcas, resto, foco],
   );
   return (
@@ -94,11 +100,13 @@ function Lienzo({ src, marcas, resto, foco, onClick }: { src: string; marcas: Ma
   );
 }
 
-/** Los datos marcados: tocar uno lo resalta en la foto. */
+type Foco = TipoMarca | "ninguno" | null;
+
+/** Los datos marcados: tocar uno lo resalta en la foto; «Sin colores» deja la foto limpia. */
 function Leyenda({ marcas, foco, setFoco, resto, setResto, oscuro = false }: {
   marcas: MarcasGasto;
-  foco: TipoMarca | null;
-  setFoco: (f: (x: TipoMarca | null) => TipoMarca | null) => void;
+  foco: Foco;
+  setFoco: (f: (x: Foco) => Foco) => void;
   resto: boolean;
   setResto: (v: boolean) => void;
   oscuro?: boolean;
@@ -127,6 +135,20 @@ function Leyenda({ marcas, foco, setFoco, resto, setResto, oscuro = false }: {
               {NOMBRE_MARCA[k]}
             </button>
           ))}
+          <button
+            type="button"
+            aria-pressed={foco === "ninguno"}
+            onClick={() => setFoco((f) => (f === "ninguno" ? null : "ninguno"))}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full border border-dashed px-3 text-xs font-semibold ${
+              foco === "ninguno"
+                ? "border-marino bg-marino text-white dark:border-neon dark:bg-neon dark:text-noche"
+                : oscuro
+                  ? "border-crema/25 text-crema"
+                  : "border-carbon/20 text-carbon-muted dark:border-crema/20 dark:text-crema/70"
+            }`}
+          >
+            Sin colores
+          </button>
         </div>
       ) : (
         <p className={`text-xs ${oscuro ? "text-crema/70" : "text-carbon-muted dark:text-crema/60"}`}>No ha sabido situar ningún dato en la foto: revísalo todo a mano.</p>
@@ -143,7 +165,7 @@ function Leyenda({ marcas, foco, setFoco, resto, setResto, oscuro = false }: {
 // tocarlo. «Ampliar» (o tocar la foto) la abre a pantalla completa con zoom.
 export function FotoMarcada({ src, marcas }: { src: string; marcas: MarcasGasto | null }) {
   const [resto, setResto] = useState(false);
-  const [foco, setFoco] = useState<TipoMarca | null>(null);
+  const [foco, setFoco] = useState<Foco>(null);
   const [ampliada, setAmpliada] = useState(false);
 
   return (
@@ -179,8 +201,8 @@ function Ampliada({
 }: {
   src: string;
   marcas: MarcasGasto | null;
-  foco: TipoMarca | null;
-  setFoco: (f: (x: TipoMarca | null) => TipoMarca | null) => void;
+  foco: Foco;
+  setFoco: (f: (x: Foco) => Foco) => void;
   resto: boolean;
   setResto: (v: boolean) => void;
   onClose: () => void;

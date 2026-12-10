@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buscarEnGastos, fechaValida, moverPeriodo, periodo, ultimosMeses, type GastoIndice } from "./control";
+import { buscarEnGastos, fechaValida, moverPeriodo, noCuadra, periodo, ultimosMeses, type GastoIndice } from "./control";
 
 describe("periodos", () => {
   it("día: su anterior es el día de antes", () => {
@@ -81,5 +81,18 @@ describe("búsqueda", () => {
 
   it("sin consulta, nada", () => {
     expect(buscarEnGastos(lista, "  ")).toEqual([]);
+  });
+});
+
+describe("noCuadra", () => {
+  it("cuadra: base + IVA = total y los conceptos = base", () => {
+    expect(noCuadra({ total_centimos: 20310, iva: [{ base_centimos: 18464, cuota_centimos: 1846 }], lineas: [{ importe_centimos: 19643 }, { importe_centimos: -1179 }] })).toBeNull();
+  });
+  it("avisa si los conceptos no llegan a la base (descuento sin apuntar)", () => {
+    expect(noCuadra({ total_centimos: 20310, iva: [{ base_centimos: 18464, cuota_centimos: 1846 }], lineas: [{ importe_centimos: 19643 }] })).toBe("Los conceptos pasan de la base: sobran 11,79 €");
+  });
+  it("sin IVA, los conceptos contra el total; un céntimo de redondeo no cuenta", () => {
+    expect(noCuadra({ total_centimos: 1750, lineas: [{ importe_centimos: 1750 }] })).toBeNull();
+    expect(noCuadra({ total_centimos: 3642, iva: [{ base_centimos: 3299, cuota_centimos: 342 }], lineas: [{ importe_centimos: 3299 }] })).toBeNull();
   });
 });
